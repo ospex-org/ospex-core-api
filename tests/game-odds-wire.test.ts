@@ -332,6 +332,32 @@ async function read(running: Running, path: string, forwardedFor?: string): Prom
   return { status: response.status, body: await response.json(), headers: response.headers };
 }
 
+function totalWithLine(line: number | null): Tables {
+  return {
+    games: [gameRow('polygon', KEY_A)],
+    current_odds: [oddsRow('polygon', KEY_A, 'total', { line, away: -105, home: -115 }, A_TOTAL)],
+  };
+}
+
+function expectedTotal(line: number | null): Row {
+  return {
+    gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    odds: {
+      moneyline: null,
+      spread: null,
+      total: {
+        upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+        pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+        changedAt: '2026-12-09T23:05:30.990001+00:00',
+        market: 'total',
+        line,
+        overOddsAmerican: -105,
+        underOddsAmerican: -115,
+      },
+    },
+  };
+}
+
 function oddsPath(key: string): string {
   return `/v1/games/${encodeURIComponent(key)}/odds`;
 }
@@ -585,35 +611,16 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
     });
   });
 
-  it('serves a total with no stored line as a total with a null line, and a stored line of zero as zero', async () => {
-    const totalOf = (line: number | null): Tables => ({
-      games: [gameRow('polygon', KEY_A)],
-      current_odds: [oddsRow('polygon', KEY_A, 'total', { line, away: -105, home: -115 }, A_TOTAL)],
-    });
-    const expectedTotal = (line: number | null): Row => ({
-      gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      odds: {
-        moneyline: null,
-        spread: null,
-        total: {
-          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
-          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
-          changedAt: '2026-12-09T23:05:30.990001+00:00',
-          market: 'total',
-          line,
-          overOddsAmerican: -105,
-          underOddsAmerican: -115,
-        },
-      },
-    });
+  it('serves a total with no stored line as a total with a null line', async () => {
+    const answer = await read(await startApp(totalWithLine(null)), oddsPath(KEY_A));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual(expectedTotal(null));
+  });
 
-    const noLine = await read(await startApp(totalOf(null)), oddsPath(KEY_A));
-    expect(noLine.status).toBe(200);
-    expect(noLine.body).toEqual(expectedTotal(null));
-
-    const zeroLine = await read(await startApp(totalOf(0)), oddsPath(KEY_A));
-    expect(zeroLine.status).toBe(200);
-    expect(zeroLine.body).toEqual(expectedTotal(0));
+  it('serves a stored total line of zero as zero', async () => {
+    const answer = await read(await startApp(totalWithLine(0)), oddsPath(KEY_A));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual(expectedTotal(0));
   });
 
   it('answers 500 when the odds read fails, never 200 with null markets', async () => {
