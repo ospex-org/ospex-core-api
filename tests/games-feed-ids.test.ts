@@ -32,6 +32,11 @@ const CLOCK = '2026-12-09T23:45:00.000Z';
 const FIRST_IMPORT_MS = 60_000;
 const EXTERNAL_IDS = 'externalIds';
 const ALL_ROWS = '/v1/games?availableOnly=false';
+const SNAPSHOTS = 'snapshots';
+const ID_SUFFIX = '_id';
+const START_TIME_SUFFIX = '_match_time';
+const KEY_FRESH_SNAPSHOT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const KEY_STALE_SNAPSHOT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 
 const BASE_CONFIG: Config = {
   port: 0,
@@ -102,6 +107,24 @@ const EMPTY_SEAT_2_ROW: Row = {
 
 const BOOK: Tables = {
   games: [SEATED_ROW, NO_SEAT_2_ROW, EMPTY_SEAT_2_ROW, { ...SEATED_ROW, network: 'amoy' }],
+  teams: TEAMS,
+};
+
+const SNAPSHOT_BOOK: Tables = {
+  games: [
+    {
+      ...SEATED_ROW,
+      jsonodds_id: KEY_FRESH_SNAPSHOT,
+      earliest_match_time: '2026-12-10T01:00:00+00:00',
+      [SNAPSHOTS]: ['2026-12-10T00:30:00+00:00'],
+    },
+    {
+      ...SEATED_ROW,
+      jsonodds_id: KEY_STALE_SNAPSHOT,
+      earliest_match_time: '2026-12-10T01:00:00+00:00',
+      [SNAPSHOTS]: ['2026-12-09T23:30:00+00:00'],
+    },
+  ],
   teams: TEAMS,
 };
 
@@ -180,14 +203,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Serves each selected column a row does not name: an id column as a made-up
- * id, any other column as null. A row read through the handler's own select
- * is then complete, as the database would answer it.
+ * id, a start-time column as the row's next listed provider snapshot (null once
+ * the list is spent), and any other column as null. A row read through the
+ * handler's own select is then complete, as the database would answer it.
  */
 function completeRow(row: Row, select: string | null): Row {
-  const out: Row = { ...row };
+  const { [SNAPSHOTS]: snapshots, ...named } = row;
+  const queue: unknown[] = Array.isArray(snapshots) ? [...snapshots] : [];
+  const out: Row = { ...named };
   for (const column of (select ?? '').split(',').map((name) => name.trim())) {
     if (column === '' || column in out) continue;
-    out[column] = column.endsWith('_id') ? MADE_UP_ID : null;
+    if (column.endsWith(ID_SUFFIX)) out[column] = MADE_UP_ID;
+    else if (column.endsWith(START_TIME_SUFFIX)) out[column] = queue.length > 0 ? queue.shift() : null;
+    else out[column] = null;
   }
   return out;
 }
@@ -362,6 +390,27 @@ describe('the detail route keeps its two start times distinct', () => {
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({
       matchTime: '2026-12-10T00:30:00+00:00',
+      gameMatchTime: '2026-12-10T01:00:00+00:00',
+    });
+  });
+
+  it('serves a fresh provider snapshot half an hour under the raw start as matchTime, and the raw start as gameMatchTime', async () => {
+    const running = await startApp(SNAPSHOT_BOOK);
+    const answer = await read(running, detailPath(KEY_FRESH_SNAPSHOT));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      matchTime: '2026-12-10T00:30:00+00:00',
+      gameMatchTime: '2026-12-10T01:00:00+00:00',
+      earliestMatchTime: '2026-12-10T01:00:00+00:00',
+    });
+  });
+
+  it('serves the raw start as matchTime when the provider snapshot is more than an hour under it', async () => {
+    const running = await startApp(SNAPSHOT_BOOK);
+    const answer = await read(running, detailPath(KEY_STALE_SNAPSHOT));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      matchTime: '2026-12-10T01:00:00+00:00',
       gameMatchTime: '2026-12-10T01:00:00+00:00',
     });
   });
