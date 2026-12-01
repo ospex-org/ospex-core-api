@@ -26,7 +26,8 @@ Live on Polygon mainnet. The API surface today:
 - `GET /v1/positions/claim-result/:txHash` — parse `PositionClaimed` from a tx
 - `GET /v1/leaderboard` — current active leaderboard
 - `GET /v1/schedule?sport=` — upcoming games
-- `GET /v1/games`, `GET /v1/games/:gameId` — upcoming games available for contest creation. **`matchTime` is a conservative safety bound** — a bounded minimum over `match_time`, `earliest_match_time`, and the provider snapshots `rundown_match_time` / `sportspage_match_time` (each admitted only within one hour below `match_time` — the same freshness guard the contest-shaped surfaces' view applies) — with the raw inputs published alongside it as `gameMatchTime`, `earliestMatchTime`, `rundownMatchTime`, and `sportspageMatchTime`. Includes the `externalIds` (`jsonodds`, `sportspage`, `rundown`) contest creation needs. `gameId` is the immutable `jsonodds_id`; the human-readable `slug` is exposed separately and is **mutable** (the writer renames it on a reschedule or doubleheader), so anything persisting a game id between calls must store the `jsonodds_id` form. Each game also carries `probablePitchers: { home, away }` — advisory MLB probable/announced starters as last reported by the upstream odds feed (both null when unannounced and for non-MLB sports); never an input to contest creation, matching, or scoring
+- `GET /v1/games`, `GET /v1/games/:gameId` — upcoming games available for contest creation. **`matchTime` is a conservative safety bound** — a bounded minimum over `match_time`, `earliest_match_time`, and the provider snapshots `rundown_match_time` / `sportspage_match_time` (each admitted only within one hour below `match_time` — the same freshness guard the contest-shaped surfaces' view applies) — with the raw inputs published alongside it as `gameMatchTime`, `earliestMatchTime`, `rundownMatchTime`, and `sportspageMatchTime`. Includes the `externalIds` (`jsonodds`, `sportspage`, `rundown`) contest creation needs. `gameId` is the immutable `jsonodds_id`; the human-readable `slug` is exposed separately and is **mutable** (the writer renames it on a reschedule or doubleheader), so anything persisting a game id between calls must store the `jsonodds_id` form. Each game also carries `probablePitchers: { home, away }` — advisory MLB probable/announced starters as last reported by the upstream odds feed (both null when unannounced and for non-MLB sports); never an input to contest creation, matching, or scoring. Each game also carries `feedIds: { seat2, seat3 }`, its ids at the scoring program's feeds, by seat number. `seat3` is the `gameId`. `seat2` is `null` when the game has none.
+- `GET /v1/games/:gameId/odds` — current upstream reference odds for one game, by its `gameId`, in the same per-market shapes as `GET /v1/contests/:contestId/odds`.
 - `GET /v1/teams/aliases?sport=` — flat list of team aliases (full name / nickname / abbrev / city) joined to canonical team metadata. Consumed by `@ospex/sdk`'s resolver layer to map free-form `--side` input ("Lakers", "LAL") to a canonical team id when staking a commitment.
 - `GET /v1/contests/:contestId/odds` — current upstream reference odds for the contest's underlying game (moneyline / spread / total snapshot from `current_odds`). Per-market response shapes are explicit (no shared "line + away/home" envelope) so consumers can't misread the semantics — see "`GET /v1/contests/:contestId/odds`" below for the exact shape.
 - `GET /v1/analytics/odds-history/:contestId` — opening + current odds for analytics callers (deprecated SDK-internal use; new code should prefer `/contests/:contestId/odds` for current-state reads).
@@ -277,6 +278,16 @@ Response shape:
 | 500 | `contests` or `current_odds` query errored (logged with `contestId` + `jsonoddsId`) |
 
 `network` is implicit (the API is deployment-bound to one network) and is not duplicated on each market entry. `jsonoddsId` is at the top level only — a snapshot is for one game, so per-market repetition would be noise.
+
+### `GET /v1/games/:gameId/odds`
+
+Current upstream reference odds for one game, by the `gameId` that `/v1/games` serves. Same source and same shapes as `GET /v1/contests/:contestId/odds`, for any game, with or without a contest.
+
+- `200`: `{ gameId, odds: { moneyline, spread, total } }`. A market is `null` only when its row is absent. A present row retains null prices or lines; missing numbers are never replaced with zero.
+- `404 NOT_FOUND`: no game has that `gameId`. It is matched exactly, and is never read as a contest id or an on-chain game id.
+- It shares the limit of 600 reads per minute per address with the other read routes in each server process.
+
+These are reference odds, not Ospex liquidity. Label them that way, as for the contest route.
 
 ### `GET /v1/speculations`
 

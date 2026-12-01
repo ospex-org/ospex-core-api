@@ -1,8 +1,10 @@
 /**
  * Shared types + row converters for the upstream-reference-odds wire format.
  *
- * Single source of truth for the per-market odds shape, used by BOTH:
+ * Single source of truth for the per-market odds shape, used by all three:
  *   - `GET /v1/contests/:contestId/odds` (REST one-shot snapshot — see odds.ts)
+ *   - `GET /v1/games/:gameId/odds` (REST one-shot snapshot by the game's key —
+ *     see gameOdds.ts)
  *   - `GET /v1/stream/odds` (SSE snapshot + live change/refresh — see
  *     stream/oddsHandler.ts)
  * so a stream delta and a REST snapshot for the same market are byte-for-byte
@@ -21,9 +23,9 @@
  *     home_odds_american; consumers see over/under names, never the storage
  *     convention.
  *
- * None of these shapes carry `jsonoddsId` — the provider's game id is an
- * internal join key, resolved server-side from the Ospex `contestId`, and is
- * intentionally not part of the public surface.
+ * None of these shapes carry the game's id. That id is public: it is the
+ * `gameId` that `/v1/games` serves, and the key of `GET /v1/games/:gameId/odds`.
+ * The contest route resolves it server-side from the Ospex `contestId`.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
