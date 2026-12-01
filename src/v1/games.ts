@@ -26,6 +26,11 @@
  * SDK code that builds the contract call reads it from `externalIds`
  * for symmetry with the other two IDs.
  *
+ * `feedIds` gives the game's feed ids by seat, numbered as the scoring program
+ * numbers its seats. core-api holds ids for seats 2 and 3 only, so `feedIds`
+ * has those two keys and no others. Each value is the one `externalIds`
+ * serves for that seat's feed, copied as stored; a missing one is `null`.
+ *
  * `canCreateContest` is computed: all three external IDs present AND
  * `contest_created = false` AND `status = 'upcoming'`. The default
  * `availableOnly=true` applies the same predicate as a DB filter so the
@@ -85,6 +90,11 @@ interface ProbablePitchers {
   away: string | null;
 }
 
+export interface FeedIds {
+  seat2: string | null;
+  seat3: string;
+}
+
 interface GameRow {
   gameId: string;
   slug: string;
@@ -125,6 +135,7 @@ interface GameRow {
   canCreateContest: boolean;
   externalIds: ExternalIds;
   probablePitchers: ProbablePitchers;
+  feedIds: FeedIds;
 }
 
 interface GamesDbRow {
@@ -226,6 +237,10 @@ function dbRowToGameRow(row: GamesDbRow, teams: Map<string, TeamInfo>): GameRow 
     probablePitchers: {
       home: row.home_probable_pitcher ?? null,
       away: row.away_probable_pitcher ?? null,
+    },
+    feedIds: {
+      seat2: row.sportspage_id,
+      seat3: row.jsonodds_id,
     },
   };
 }
