@@ -1,7 +1,15 @@
 import { createServer, type Server } from 'node:http';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/lib/env.js';
-import { applyFilters, applyPage, expectReached, startFakePostgrest, type FakePostgrest } from './helpers/fakePostgrest.js';
+import {
+  applyFilters,
+  applyPage,
+  expectReached,
+  startFakePostgrest,
+  type CapturedRequest,
+  type FakePostgrest,
+  type FakeReply,
+} from './helpers/fakePostgrest.js';
 import { tableOf } from './helpers/mcpBook.js';
 
 type Row = Record<string, unknown>;
@@ -10,6 +18,7 @@ type Tables = Record<string, readonly Row[]>;
 interface Running {
   url: string;
   fake: FakePostgrest;
+  unplanted: string[];
 }
 
 interface Answer {
@@ -17,26 +26,25 @@ interface Answer {
   body: unknown;
 }
 
-interface WholeRow {
-  named: Row;
-  unnamed: readonly unknown[];
-  externalIdValues: readonly unknown[];
-}
-
 const KEY_SEATED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const KEY_NO_SEAT_2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const KEY_EMPTY_SEAT_2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-const SEAT_2_ID = '  Seat-2 Made-Up 7 ';
-const MADE_UP_ID = 'made-up-feed-id';
-const CLOCK = '2026-12-09T23:45:00.000Z';
-const FIRST_IMPORT_MS = 60_000;
-const EXTERNAL_IDS = 'externalIds';
-const ALL_ROWS = '/v1/games?availableOnly=false';
-const SNAPSHOTS = 'snapshots';
-const ID_SUFFIX = '_id';
-const START_TIME_SUFFIX = '_match_time';
 const KEY_FRESH_SNAPSHOT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const KEY_STALE_SNAPSHOT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const KEY_RAW_START_FIRST = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const KEY_LOW_FLOOR = '11111111-1111-4111-8111-111111111111';
+const KEY_SECOND_SNAPSHOT = '22222222-2222-4222-8222-222222222222';
+const SEAT_2_ID = '  Seat-2 Made-Up 7 ';
+const THIRD_FEED_ID = 'third-feed-made-up-id';
+const CLOCK = '2026-12-09T23:45:00.000Z';
+const FIRST_IMPORT_MS = 60_000;
+const ALL_ROWS = '/v1/games?availableOnly=false';
+const UNPLANTED = 'selected columns that no planted row names';
+
+const NOT_PLANTED: FakeReply = {
+  status: 400,
+  body: { message: 'a selected column is not planted', code: '42703' },
+};
 
 const BASE_CONFIG: Config = {
   port: 0,
@@ -68,9 +76,12 @@ const SEATED_ROW: Row = {
   network: 'polygon',
   jsonodds_id: KEY_SEATED,
   sportspage_id: SEAT_2_ID,
+  rundown_id: THIRD_FEED_ID,
   sport: 'nba',
   match_time: '2026-12-10T01:00:00+00:00',
   earliest_match_time: '2026-12-10T00:30:00+00:00',
+  rundown_match_time: '2026-12-10T01:20:00+00:00',
+  sportspage_match_time: '2026-12-10T01:40:00+00:00',
   status: 'upcoming',
   home_team_id: 'team-mil',
   away_team_id: 'team-bos',
@@ -88,6 +99,8 @@ const NO_SEAT_2_ROW: Row = {
   sportspage_id: null,
   match_time: '2026-12-10T02:00:00+00:00',
   earliest_match_time: '2026-12-10T02:00:00+00:00',
+  rundown_match_time: null,
+  sportspage_match_time: null,
   home_team_id: 'team-den',
   away_team_id: 'team-lal',
   slug: 'lal-den-2026-12-09',
@@ -99,99 +112,136 @@ const EMPTY_SEAT_2_ROW: Row = {
   sportspage_id: '',
   match_time: '2026-12-10T03:00:00+00:00',
   earliest_match_time: '2026-12-10T03:00:00+00:00',
+  rundown_match_time: null,
+  sportspage_match_time: null,
   home_team_id: 'team-bkn',
   away_team_id: 'team-nyk',
   has_odds: false,
   slug: 'nyk-bkn-2026-12-09',
 };
 
+const LISTED_ROWS: readonly Row[] = [SEATED_ROW, NO_SEAT_2_ROW, EMPTY_SEAT_2_ROW];
+
 const BOOK: Tables = {
-  games: [SEATED_ROW, NO_SEAT_2_ROW, EMPTY_SEAT_2_ROW, { ...SEATED_ROW, network: 'amoy' }],
+  games: [...LISTED_ROWS, { ...SEATED_ROW, network: 'amoy' }],
   teams: TEAMS,
 };
 
-const SNAPSHOT_BOOK: Tables = {
+const START_TIME_BOOK: Tables = {
   games: [
     {
       ...SEATED_ROW,
       jsonodds_id: KEY_FRESH_SNAPSHOT,
       earliest_match_time: '2026-12-10T01:00:00+00:00',
-      [SNAPSHOTS]: ['2026-12-10T00:30:00+00:00'],
+      rundown_match_time: '2026-12-10T00:30:00+00:00',
+      sportspage_match_time: null,
     },
     {
       ...SEATED_ROW,
       jsonodds_id: KEY_STALE_SNAPSHOT,
       earliest_match_time: '2026-12-10T01:00:00+00:00',
-      [SNAPSHOTS]: ['2026-12-09T23:30:00+00:00'],
+      rundown_match_time: '2026-12-09T23:30:00+00:00',
+      sportspage_match_time: null,
+    },
+    {
+      ...SEATED_ROW,
+      jsonodds_id: KEY_RAW_START_FIRST,
+      match_time: '2026-12-10T00:30:00+00:00',
+      earliest_match_time: '2026-12-10T01:00:00+00:00',
+      rundown_match_time: '2026-12-10T00:45:00+00:00',
+      sportspage_match_time: null,
+    },
+    {
+      ...SEATED_ROW,
+      jsonodds_id: KEY_LOW_FLOOR,
+      earliest_match_time: '2026-12-09T23:30:00+00:00',
+      rundown_match_time: null,
+      sportspage_match_time: null,
+    },
+    {
+      ...SEATED_ROW,
+      jsonodds_id: KEY_SECOND_SNAPSHOT,
+      earliest_match_time: '2026-12-10T01:00:00+00:00',
+      rundown_match_time: null,
+      sportspage_match_time: '2026-12-10T00:30:00+00:00',
     },
   ],
   teams: TEAMS,
 };
 
-const SEATED_WHOLE: WholeRow = {
-  named: {
-    gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    slug: 'bos-mil-2026-12-09',
-    sport: 'nba',
-    matchTime: '2026-12-10T00:30:00+00:00',
-    gameMatchTime: '2026-12-10T01:00:00+00:00',
-    earliestMatchTime: '2026-12-10T00:30:00+00:00',
-    status: 'upcoming',
-    homeTeam: { name: 'Milwaukee Bucks', abbreviation: 'MIL' },
-    awayTeam: { name: 'Boston Celtics', abbreviation: 'BOS' },
-    hasOdds: true,
-    contestCreated: false,
-    contestId: null,
-    canCreateContest: true,
-    probablePitchers: { home: null, away: null },
-    feedIds: { seat2: '  Seat-2 Made-Up 7 ', seat3: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+const SEATED_WHOLE: Row = {
+  gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  slug: 'bos-mil-2026-12-09',
+  sport: 'nba',
+  matchTime: '2026-12-10T00:30:00+00:00',
+  gameMatchTime: '2026-12-10T01:00:00+00:00',
+  earliestMatchTime: '2026-12-10T00:30:00+00:00',
+  rundownMatchTime: '2026-12-10T01:20:00+00:00',
+  sportspageMatchTime: '2026-12-10T01:40:00+00:00',
+  status: 'upcoming',
+  homeTeam: { name: 'Milwaukee Bucks', abbreviation: 'MIL' },
+  awayTeam: { name: 'Boston Celtics', abbreviation: 'BOS' },
+  hasOdds: true,
+  contestCreated: false,
+  contestId: null,
+  canCreateContest: true,
+  externalIds: {
+    jsonodds: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    sportspage: '  Seat-2 Made-Up 7 ',
+    rundown: 'third-feed-made-up-id',
   },
-  unnamed: [null, null],
-  externalIdValues: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '  Seat-2 Made-Up 7 ', 'made-up-feed-id'],
+  probablePitchers: { home: null, away: null },
+  feedIds: { seat2: '  Seat-2 Made-Up 7 ', seat3: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
 };
 
-const NO_SEAT_2_WHOLE: WholeRow = {
-  named: {
-    gameId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-    slug: 'lal-den-2026-12-09',
-    sport: 'nba',
-    matchTime: '2026-12-10T02:00:00+00:00',
-    gameMatchTime: '2026-12-10T02:00:00+00:00',
-    earliestMatchTime: '2026-12-10T02:00:00+00:00',
-    status: 'upcoming',
-    homeTeam: { name: 'Denver Nuggets', abbreviation: 'DEN' },
-    awayTeam: { name: 'Los Angeles Lakers', abbreviation: 'LAL' },
-    hasOdds: true,
-    contestCreated: false,
-    contestId: null,
-    canCreateContest: false,
-    probablePitchers: { home: null, away: null },
-    feedIds: { seat2: null, seat3: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+const NO_SEAT_2_WHOLE: Row = {
+  gameId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  slug: 'lal-den-2026-12-09',
+  sport: 'nba',
+  matchTime: '2026-12-10T02:00:00+00:00',
+  gameMatchTime: '2026-12-10T02:00:00+00:00',
+  earliestMatchTime: '2026-12-10T02:00:00+00:00',
+  rundownMatchTime: null,
+  sportspageMatchTime: null,
+  status: 'upcoming',
+  homeTeam: { name: 'Denver Nuggets', abbreviation: 'DEN' },
+  awayTeam: { name: 'Los Angeles Lakers', abbreviation: 'LAL' },
+  hasOdds: true,
+  contestCreated: false,
+  contestId: null,
+  canCreateContest: false,
+  externalIds: {
+    jsonodds: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    sportspage: null,
+    rundown: 'third-feed-made-up-id',
   },
-  unnamed: [null, null],
-  externalIdValues: ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', null, 'made-up-feed-id'],
+  probablePitchers: { home: null, away: null },
+  feedIds: { seat2: null, seat3: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
 };
 
-const EMPTY_SEAT_2_WHOLE: WholeRow = {
-  named: {
-    gameId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-    slug: 'nyk-bkn-2026-12-09',
-    sport: 'nba',
-    matchTime: '2026-12-10T03:00:00+00:00',
-    gameMatchTime: '2026-12-10T03:00:00+00:00',
-    earliestMatchTime: '2026-12-10T03:00:00+00:00',
-    status: 'upcoming',
-    homeTeam: { name: 'Brooklyn Nets', abbreviation: 'BKN' },
-    awayTeam: { name: 'New York Knicks', abbreviation: 'NYK' },
-    hasOdds: false,
-    contestCreated: false,
-    contestId: null,
-    canCreateContest: false,
-    probablePitchers: { home: null, away: null },
-    feedIds: { seat2: '', seat3: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' },
+const EMPTY_SEAT_2_WHOLE: Row = {
+  gameId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  slug: 'nyk-bkn-2026-12-09',
+  sport: 'nba',
+  matchTime: '2026-12-10T03:00:00+00:00',
+  gameMatchTime: '2026-12-10T03:00:00+00:00',
+  earliestMatchTime: '2026-12-10T03:00:00+00:00',
+  rundownMatchTime: null,
+  sportspageMatchTime: null,
+  status: 'upcoming',
+  homeTeam: { name: 'Brooklyn Nets', abbreviation: 'BKN' },
+  awayTeam: { name: 'New York Knicks', abbreviation: 'NYK' },
+  hasOdds: false,
+  contestCreated: false,
+  contestId: null,
+  canCreateContest: false,
+  externalIds: {
+    jsonodds: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    sportspage: '',
+    rundown: 'third-feed-made-up-id',
   },
-  unnamed: [null, null],
-  externalIdValues: ['cccccccc-cccc-4ccc-8ccc-cccccccccccc', '', 'made-up-feed-id'],
+  probablePitchers: { home: null, away: null },
+  feedIds: { seat2: '', seat3: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' },
 };
 
 const servers: Server[] = [];
@@ -201,38 +251,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function selectedColumns(select: string | null): string[] {
+  return (select ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '');
+}
+
 /**
- * Serves each selected column a row does not name: an id column as a made-up
- * id, a start-time column as the row's next listed provider snapshot (null once
- * the list is spent), and any other column as null. A row read through the
- * handler's own select is then complete, as the database would answer it.
+ * Answers a read as the database would: the planted rows its filters and page
+ * select, each with exactly the selected columns and no other. A selected
+ * column that a planted row of that table does not name is added to
+ * `unplanted` and answered with an error, so no value is ever made up.
  */
-function completeRow(row: Row, select: string | null): Row {
-  const { [SNAPSHOTS]: snapshots, ...named } = row;
-  const queue: unknown[] = Array.isArray(snapshots) ? [...snapshots] : [];
-  const out: Row = { ...named };
-  for (const column of (select ?? '').split(',').map((name) => name.trim())) {
-    if (column === '' || column in out) continue;
-    if (column.endsWith(ID_SUFFIX)) out[column] = MADE_UP_ID;
-    else if (column.endsWith(START_TIME_SUFFIX)) out[column] = queue.length > 0 ? queue.shift() : null;
-    else out[column] = null;
+function answerRead(tables: Tables, request: CapturedRequest, unplanted: string[]): FakeReply {
+  const table = tableOf(request);
+  const planted = tables[table] ?? [];
+  const columns = selectedColumns(request.params.get('select'));
+  const missing = columns.filter((column) => planted.some((row) => !(column in row)));
+  if (missing.length > 0) {
+    unplanted.push(...missing.map((column) => `${table}.${column}`));
+    return NOT_PLANTED;
   }
-  return out;
+  const filtered = applyFilters(planted, request.params);
+  const page = applyPage(filtered, request.params)
+    .filter(isRecord)
+    .map((row) => Object.fromEntries(columns.map((column) => [column, row[column]])));
+  const prefer = request.headers['prefer'];
+  if (typeof prefer === 'string' && prefer.includes('count=exact')) {
+    const range = page.length === 0 ? '*' : `0-${String(page.length - 1)}`;
+    return { body: page, contentRange: `${range}/${String(filtered.length)}` };
+  }
+  return { body: page };
 }
 
 async function startApp(tables: Tables): Promise<Running> {
-  const fake = await startFakePostgrest((request) => {
-    const select = request.params.get('select');
-    const rows = (tables[tableOf(request)] ?? []).map((row) => completeRow(row, select));
-    const filtered = applyFilters(rows, request.params);
-    const page = applyPage(filtered, request.params);
-    const prefer = request.headers['prefer'];
-    if (typeof prefer === 'string' && prefer.includes('count=exact')) {
-      const range = page.length === 0 ? '*' : `0-${String(page.length - 1)}`;
-      return { body: page, contentRange: `${range}/${String(filtered.length)}` };
-    }
-    return { body: page };
-  });
+  const unplanted: string[] = [];
+  const fake = await startFakePostgrest((request) => answerRead(tables, request, unplanted));
   fakes.push(fake);
   const config: Config = { ...BASE_CONFIG, supabaseUrl: fake.url };
   const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), fatal: vi.fn(), debug: vi.fn() };
@@ -250,12 +305,18 @@ async function startApp(tables: Tables): Promise<Running> {
   servers.push(server);
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('the app is not listening on a port');
-  return { url: `http://127.0.0.1:${String(address.port)}`, fake };
+  return { url: `http://127.0.0.1:${String(address.port)}`, fake, unplanted };
 }
 
+/**
+ * Reads one path from the app, and fails the test, naming the columns, if any
+ * read behind it selected a column that no planted row names.
+ */
 async function read(running: Running, path: string): Promise<Answer> {
   const response = await fetch(`${running.url}${path}`);
-  return { status: response.status, body: await response.json() };
+  const answer = { status: response.status, body: await response.json() };
+  expect(running.unplanted, UNPLANTED).toEqual([]);
+  return answer;
 }
 
 function detailPath(key: string): string {
@@ -265,24 +326,6 @@ function detailPath(key: string): string {
 function gamesOf(body: unknown): unknown[] {
   if (!isRecord(body) || !Array.isArray(body['games'])) throw new Error('the answer carries no games list');
   return body['games'];
-}
-
-/**
- * Pins a whole games row: every key that names no feed by its name and value,
- * and the fields named for feeds by their count and their values in the
- * mapper's order.
- */
-function expectWholeRow(actual: unknown, expected: WholeRow): void {
-  expect(isRecord(actual)).toBe(true);
-  if (!isRecord(actual)) return;
-  const keys = Object.keys(actual);
-  expect(keys).toHaveLength(Object.keys(expected.named).length + 1 + expected.unnamed.length);
-  const named = Object.fromEntries(keys.filter((key) => key in expected.named).map((key) => [key, actual[key]]));
-  expect(named).toEqual(expected.named);
-  const others = keys.filter((key) => !(key in expected.named) && key !== EXTERNAL_IDS).map((key) => actual[key]);
-  expect(others).toEqual(expected.unnamed);
-  const externalIds = actual[EXTERNAL_IDS];
-  expect(isRecord(externalIds) ? Object.values(externalIds) : externalIds).toEqual(expected.externalIdValues);
 }
 
 beforeAll(async () => {
@@ -323,7 +366,7 @@ describe('feedIds on GET /v1/games/:gameId', () => {
     const answer = await read(running, detailPath(KEY_NO_SEAT_2));
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ feedIds: { seat2: null, seat3: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } });
-    expectWholeRow(answer.body, NO_SEAT_2_WHOLE);
+    expect(answer.body).toEqual(NO_SEAT_2_WHOLE);
   });
 
   it('serves an empty stored second seat id as stored', async () => {
@@ -337,7 +380,7 @@ describe('feedIds on GET /v1/games/:gameId', () => {
     const running = await startApp(BOOK);
     const answer = await read(running, detailPath(KEY_SEATED));
     expect(answer.status).toBe(200);
-    expectWholeRow(answer.body, SEATED_WHOLE);
+    expect(answer.body).toEqual(SEATED_WHOLE);
   });
 });
 
@@ -357,29 +400,21 @@ describe('feedIds on GET /v1/games', () => {
     const running = await startApp(BOOK);
     const answer = await read(running, ALL_ROWS);
     expect(answer.status).toBe(200);
-    expect(isRecord(answer.body) ? { ...answer.body, games: [] } : answer.body).toEqual({
+    expect(answer.body).toEqual({
       sport: null,
       windowHours: 168,
       availableOnly: false,
-      games: [],
+      games: [SEATED_WHOLE, NO_SEAT_2_WHOLE, EMPTY_SEAT_2_WHOLE],
       pagination: { limit: 100, offset: 0, total: 3, hasMore: false },
     });
-    const games = gamesOf(answer.body);
-    expect(games).toHaveLength(3);
-    expectWholeRow(games[0], SEATED_WHOLE);
-    expectWholeRow(games[1], NO_SEAT_2_WHOLE);
-    expectWholeRow(games[2], EMPTY_SEAT_2_WHOLE);
   });
 
-  it("serves each seat's id equal to the id the row already serves for that seat's feed, on every row", async () => {
+  it("serves each seat's id equal to the planted row's id for that seat, on every row", async () => {
     const running = await startApp(BOOK);
     const games = gamesOf((await read(running, ALL_ROWS)).body);
-    expect(games).toHaveLength(3);
-    for (const game of games) {
-      const feedIds = isRecord(game) ? game['feedIds'] : undefined;
-      const external = isRecord(game) && isRecord(game[EXTERNAL_IDS]) ? Object.values(game[EXTERNAL_IDS]) : [];
-      expect(isRecord(feedIds) ? [feedIds['seat3'], feedIds['seat2']] : []).toEqual(external.slice(0, 2));
-    }
+    expect(games.map((game) => (isRecord(game) ? game['feedIds'] : undefined))).toEqual(
+      LISTED_ROWS.map((row) => ({ seat2: row['sportspage_id'], seat3: row['jsonodds_id'] })),
+    );
   });
 });
 
@@ -395,7 +430,7 @@ describe('the detail route keeps its two start times distinct', () => {
   });
 
   it('serves a fresh provider snapshot half an hour under the raw start as matchTime, and the raw start as gameMatchTime', async () => {
-    const running = await startApp(SNAPSHOT_BOOK);
+    const running = await startApp(START_TIME_BOOK);
     const answer = await read(running, detailPath(KEY_FRESH_SNAPSHOT));
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({
@@ -406,7 +441,7 @@ describe('the detail route keeps its two start times distinct', () => {
   });
 
   it('serves the raw start as matchTime when the provider snapshot is more than an hour under it', async () => {
-    const running = await startApp(SNAPSHOT_BOOK);
+    const running = await startApp(START_TIME_BOOK);
     const answer = await read(running, detailPath(KEY_STALE_SNAPSHOT));
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({
@@ -422,6 +457,37 @@ describe('the detail route keeps its two start times distinct', () => {
     expect(answer.body).toMatchObject({
       matchTime: '2026-12-10T02:00:00+00:00',
       gameMatchTime: '2026-12-10T02:00:00+00:00',
+    });
+  });
+
+  it('serves the raw start for both when it is earlier than the floor and than a fresh provider snapshot', async () => {
+    const running = await startApp(START_TIME_BOOK);
+    const answer = await read(running, detailPath(KEY_RAW_START_FIRST));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      matchTime: '2026-12-10T00:30:00+00:00',
+      gameMatchTime: '2026-12-10T00:30:00+00:00',
+      earliestMatchTime: '2026-12-10T01:00:00+00:00',
+    });
+  });
+
+  it('serves a floor more than an hour under the raw start as matchTime, and the raw start as gameMatchTime', async () => {
+    const running = await startApp(START_TIME_BOOK);
+    const answer = await read(running, detailPath(KEY_LOW_FLOOR));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      matchTime: '2026-12-09T23:30:00+00:00',
+      gameMatchTime: '2026-12-10T01:00:00+00:00',
+    });
+  });
+
+  it('serves a fresh second provider snapshot as matchTime when the first is empty, and the raw start as gameMatchTime', async () => {
+    const running = await startApp(START_TIME_BOOK);
+    const answer = await read(running, detailPath(KEY_SECOND_SNAPSHOT));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      matchTime: '2026-12-10T00:30:00+00:00',
+      gameMatchTime: '2026-12-10T01:00:00+00:00',
     });
   });
 });

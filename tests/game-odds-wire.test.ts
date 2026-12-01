@@ -25,6 +25,13 @@ interface Stamps {
 interface Running {
   url: string;
   fake: FakePostgrest;
+  unplanted: string[];
+}
+
+interface Prices {
+  line: number | null;
+  away: number | null;
+  home: number | null;
 }
 
 interface Answer {
@@ -41,7 +48,8 @@ const KEY_SPACED = 'Café Key 7';
 const KEY_WITH_QUERY_SYNTAX = `${KEY_A},network.eq.amoy`;
 const GAMES_SET_NUMBER = '105';
 const SLUG_A = 'bos-mil-2026-12-09';
-const MADE_UP_ID = 'made-up-feed-id';
+const THIRD_FEED_ID = 'third-feed-made-up-id';
+const UNPLANTED = 'selected columns that no planted row names';
 const CLOCK = '2026-12-09T23:45:00.000Z';
 const FIRST_ADDRESS = '198.18.0.1';
 const SECOND_ADDRESS = '198.18.0.2';
@@ -66,6 +74,11 @@ const FILTERED_READ_PARAMS = ['jsonodds_id', 'network', 'select'];
 const MADE_UP_FAILURE: FakeReply = {
   status: 500,
   body: { message: 'a made-up database failure', code: 'XX000' },
+};
+
+const NOT_PLANTED: FakeReply = {
+  status: 400,
+  body: { message: 'a selected column is not planted', code: '42703' },
 };
 
 const NOT_FOUND = (key: string): { error: string; code: string } => ({
@@ -128,9 +141,12 @@ function gameRow(network: string, key: string, over: Row = {}): Row {
     network,
     jsonodds_id: key,
     sportspage_id: 'seat-2-made-up-id',
+    rundown_id: THIRD_FEED_ID,
     sport: 'nba',
     match_time: '2026-12-10T01:00:00+00:00',
     earliest_match_time: '2026-12-10T01:00:00+00:00',
+    rundown_match_time: null,
+    sportspage_match_time: null,
     status: 'upcoming',
     home_team_id: 'team-mil',
     away_team_id: 'team-bos',
@@ -144,13 +160,7 @@ function gameRow(network: string, key: string, over: Row = {}): Row {
   };
 }
 
-function oddsRow(
-  network: string,
-  key: string,
-  market: string,
-  prices: { line: number | null; away: number | null; home: number | null },
-  stamps: Stamps,
-): Row {
+function oddsRow(network: string, key: string, market: string, prices: Prices, stamps: Stamps): Row {
   return {
     network,
     jsonodds_id: key,
@@ -273,39 +283,40 @@ const HELD_MONEYLINE = {
 const servers: Server[] = [];
 const fakes: FakePostgrest[] = [];
 
-/**
- * Serves each selected column a row does not name: an id column as a made-up
- * id, any other column as null. A row read through the handler's own select
- * is then complete, as the database would answer it.
- */
-function completeRow(row: Row, select: string | null): Row {
-  const out: Row = { ...row };
-  for (const column of (select ?? '').split(',').map((name) => name.trim())) {
-    if (column === '' || column in out) continue;
-    out[column] = column.endsWith('_id') ? MADE_UP_ID : null;
-  }
-  return out;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function startDatabase(tables: Tables, failure?: Failure): Promise<FakePostgrest> {
-  return startFakePostgrest((request) => {
-    const forced = failure?.(request);
-    if (forced !== undefined) return forced;
-    const select = request.params.get('select');
-    const rows = (tables[tableOf(request)] ?? []).map((row) => completeRow(row, select));
-    const filtered = applyFilters(rows, request.params);
-    const page = applyPage(filtered, request.params);
-    const prefer = request.headers['prefer'];
-    if (typeof prefer === 'string' && prefer.includes('count=exact')) {
-      const range = page.length === 0 ? '*' : `0-${String(page.length - 1)}`;
-      return { body: page, contentRange: `${range}/${String(filtered.length)}` };
-    }
-    return { body: page };
-  });
+/**
+ * Answers a read as the database would: the planted rows its filters and page
+ * select, each with exactly the selected columns and no other. A selected
+ * column that a planted row of that table does not name is added to
+ * `unplanted` and answered with an error, so no value is ever made up.
+ */
+function answerRead(tables: Tables, request: CapturedRequest, unplanted: string[]): FakeReply {
+  const table = tableOf(request);
+  const planted = tables[table] ?? [];
+  const columns = selectedColumns(request);
+  const missing = columns.filter((column) => planted.some((row) => !(column in row)));
+  if (missing.length > 0) {
+    unplanted.push(...missing.map((column) => `${table}.${column}`));
+    return NOT_PLANTED;
+  }
+  const filtered = applyFilters(planted, request.params);
+  const page = applyPage(filtered, request.params)
+    .filter(isRecord)
+    .map((row) => Object.fromEntries(columns.map((column) => [column, row[column]])));
+  const prefer = request.headers['prefer'];
+  if (typeof prefer === 'string' && prefer.includes('count=exact')) {
+    const range = page.length === 0 ? '*' : `0-${String(page.length - 1)}`;
+    return { body: page, contentRange: `${range}/${String(filtered.length)}` };
+  }
+  return { body: page };
 }
 
 async function startApp(tables: Tables, failure?: Failure): Promise<Running> {
-  const fake = await startDatabase(tables, failure);
+  const unplanted: string[] = [];
+  const fake = await startFakePostgrest((request) => failure?.(request) ?? answerRead(tables, request, unplanted));
   fakes.push(fake);
   const config: Config = { ...BASE_CONFIG, supabaseUrl: fake.url };
   const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), fatal: vi.fn(), debug: vi.fn() };
@@ -323,19 +334,39 @@ async function startApp(tables: Tables, failure?: Failure): Promise<Running> {
   servers.push(server);
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('the app is not listening on a port');
-  return { url: `http://127.0.0.1:${String(address.port)}`, fake };
+  return { url: `http://127.0.0.1:${String(address.port)}`, fake, unplanted };
 }
 
+/**
+ * Reads one path from the app, and fails the test, naming the columns, if any
+ * read behind it selected a column that no planted row names.
+ */
 async function read(running: Running, path: string, forwardedFor?: string): Promise<Answer> {
   const init: RequestInit = forwardedFor === undefined ? {} : { headers: { 'x-forwarded-for': forwardedFor } };
   const response = await fetch(`${running.url}${path}`, init);
-  return { status: response.status, body: await response.json(), headers: response.headers };
+  const answer = { status: response.status, body: await response.json(), headers: response.headers };
+  expect(running.unplanted, UNPLANTED).toEqual([]);
+  return answer;
+}
+
+function oneMarket(market: string, prices: Prices, stamps: Stamps): Tables {
+  return {
+    games: [gameRow('polygon', KEY_A)],
+    current_odds: [oddsRow('polygon', KEY_A, market, prices, stamps)],
+  };
 }
 
 function totalWithLine(line: number | null): Tables {
+  return oneMarket('total', { line, away: -105, home: -115 }, A_TOTAL);
+}
+
+function bothGames(market: string, pricesA: Prices, pricesB: Prices): Tables {
   return {
-    games: [gameRow('polygon', KEY_A)],
-    current_odds: [oddsRow('polygon', KEY_A, 'total', { line, away: -105, home: -115 }, A_TOTAL)],
+    games: [gameRow('polygon', KEY_A), GAME_B],
+    current_odds: [
+      oddsRow('polygon', KEY_A, market, pricesA, A_MONEYLINE),
+      oddsRow('polygon', KEY_B, market, pricesB, B_STAMPS),
+    ],
   };
 }
 
@@ -430,11 +461,11 @@ describe('GET /v1/games/:gameId/odds — whose numbers it serves', () => {
     const running = await startApp(BOOK);
     const answer = await read(running, oddsPath(KEY_A));
     expect(answer.status).toBe(200);
-    expect(answer.body).toEqual(ODDS_A);
     expectReached(running.fake, 2);
     expect(running.fake.tables()).toEqual(['games', 'current_odds']);
     expectFilteredRead(running.fake.requests[0], 'games', KEY_A, GAMES_READ_COLUMNS);
     expectFilteredRead(running.fake.requests[1], 'current_odds', KEY_A, ODDS_READ_COLUMNS);
+    expect(answer.body).toEqual(ODDS_A);
   });
 
   it("serves another game's numbers as that game's", async () => {
@@ -536,6 +567,52 @@ describe('GET /v1/games/:gameId/odds — each number on its own side', () => {
       },
     });
   });
+
+  it('serves a home underdog spread with the home line positive and the away line negative', async () => {
+    const running = await startApp(oneMarket('spread', { line: 3.5, away: -125, home: 105 }, A_SPREAD));
+    const answer = await read(running, oddsPath(KEY_A));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      odds: {
+        moneyline: null,
+        spread: {
+          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+          changedAt: '2026-12-09T21:12:00.604310+00:00',
+          market: 'spread',
+          awayLine: -3.5,
+          homeLine: 3.5,
+          awayOddsAmerican: -125,
+          homeOddsAmerican: 105,
+        },
+        total: null,
+      },
+    });
+  });
+
+  it("serves a pick'em spread with both lines zero", async () => {
+    const running = await startApp(oneMarket('spread', { line: 0, away: -108, home: -112 }, A_SPREAD));
+    const answer = await read(running, oddsPath(KEY_A));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      odds: {
+        moneyline: null,
+        spread: {
+          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+          changedAt: '2026-12-09T21:12:00.604310+00:00',
+          market: 'spread',
+          awayLine: 0,
+          homeLine: 0,
+          awayOddsAmerican: -108,
+          homeOddsAmerican: -112,
+        },
+        total: null,
+      },
+    });
+  });
 });
 
 describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () => {
@@ -586,10 +663,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
   });
 
   it('serves a spread with no stored line with both lines null and its prices as stored', async () => {
-    const running = await startApp({
-      games: [gameRow('polygon', KEY_A)],
-      current_odds: [oddsRow('polygon', KEY_A, 'spread', { line: null, away: -110, home: -110 }, A_SPREAD)],
-    });
+    const running = await startApp(oneMarket('spread', { line: null, away: -102, home: -118 }, A_SPREAD));
     const answer = await read(running, oddsPath(KEY_A));
     expect(answer.status).toBe(200);
     expect(answer.body).toEqual({
@@ -603,10 +677,137 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           market: 'spread',
           awayLine: null,
           homeLine: null,
-          awayOddsAmerican: -110,
-          homeOddsAmerican: -110,
+          awayOddsAmerican: -102,
+          homeOddsAmerican: -118,
         },
         total: null,
+      },
+    });
+  });
+
+  it('serves a moneyline whose two stored prices are null with both prices null, beside a game whose prices are stored', async () => {
+    const running = await startApp(
+      bothGames('moneyline', { line: null, away: null, home: null }, { line: null, away: 130, home: -150 }),
+    );
+    const missing = await read(running, oddsPath(KEY_A));
+    expect(missing.status).toBe(200);
+    expect(missing.body).toEqual({
+      gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      odds: {
+        moneyline: {
+          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+          changedAt: '2026-12-09T22:58:30.118204+00:00',
+          market: 'moneyline',
+          awayOddsAmerican: null,
+          homeOddsAmerican: null,
+        },
+        spread: null,
+        total: null,
+      },
+    });
+    const stored = await read(running, oddsPath(KEY_B));
+    expect(stored.status).toBe(200);
+    expect(stored.body).toEqual({
+      gameId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      odds: {
+        moneyline: {
+          upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
+          pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
+          changedAt: '2026-12-09T20:00:00.000002+00:00',
+          market: 'moneyline',
+          awayOddsAmerican: 130,
+          homeOddsAmerican: -150,
+        },
+        spread: null,
+        total: null,
+      },
+    });
+  });
+
+  it('serves a total whose two stored prices are null with both prices null, beside a game whose prices are stored', async () => {
+    const running = await startApp(
+      bothGames('total', { line: 224.5, away: null, home: null }, { line: 224.5, away: -115, home: -105 }),
+    );
+    const missing = await read(running, oddsPath(KEY_A));
+    expect(missing.status).toBe(200);
+    expect(missing.body).toEqual({
+      gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      odds: {
+        moneyline: null,
+        spread: null,
+        total: {
+          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+          changedAt: '2026-12-09T22:58:30.118204+00:00',
+          market: 'total',
+          line: 224.5,
+          overOddsAmerican: null,
+          underOddsAmerican: null,
+        },
+      },
+    });
+    const stored = await read(running, oddsPath(KEY_B));
+    expect(stored.status).toBe(200);
+    expect(stored.body).toEqual({
+      gameId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      odds: {
+        moneyline: null,
+        spread: null,
+        total: {
+          upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
+          pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
+          changedAt: '2026-12-09T20:00:00.000002+00:00',
+          market: 'total',
+          line: 224.5,
+          overOddsAmerican: -115,
+          underOddsAmerican: -105,
+        },
+      },
+    });
+  });
+
+  it('serves one missing price on each market as null and the other price as stored', async () => {
+    const running = await startApp({
+      games: [gameRow('polygon', KEY_A)],
+      current_odds: [
+        oddsRow('polygon', KEY_A, 'moneyline', { line: null, away: 130, home: null }, A_MONEYLINE),
+        oddsRow('polygon', KEY_A, 'spread', { line: -3.5, away: null, home: -115 }, A_SPREAD),
+        oddsRow('polygon', KEY_A, 'total', { line: 224.5, away: -115, home: null }, A_TOTAL),
+      ],
+    });
+    const answer = await read(running, oddsPath(KEY_A));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      gameId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      odds: {
+        moneyline: {
+          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+          changedAt: '2026-12-09T22:58:30.118204+00:00',
+          market: 'moneyline',
+          awayOddsAmerican: 130,
+          homeOddsAmerican: null,
+        },
+        spread: {
+          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+          changedAt: '2026-12-09T21:12:00.604310+00:00',
+          market: 'spread',
+          awayLine: 3.5,
+          homeLine: -3.5,
+          awayOddsAmerican: null,
+          homeOddsAmerican: -115,
+        },
+        total: {
+          upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
+          pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
+          changedAt: '2026-12-09T23:05:30.990001+00:00',
+          market: 'total',
+          line: 224.5,
+          overOddsAmerican: -115,
+          underOddsAmerican: null,
+        },
       },
     });
   });
