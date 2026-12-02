@@ -15,6 +15,7 @@ import { tableOf } from './helpers/mcpBook.js';
 type Row = Record<string, unknown>;
 type Tables = Record<string, readonly Row[]>;
 type Failure = (request: CapturedRequest) => FakeReply | undefined;
+type ReadAs = (request: CapturedRequest) => CapturedRequest;
 
 interface Stamps {
   upstream: string;
@@ -46,6 +47,10 @@ const KEY_AMOY_ONLY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const KEY_UNKNOWN = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const KEY_SPACED = 'Café Key 7';
 const KEY_WITH_QUERY_SYNTAX = `${KEY_A},network.eq.amoy`;
+const NUL = '\u0000';
+const TILDE = '~';
+const KEY_A_NULL_LETTERS = `${KEY_A}${NUL}xy`;
+const REACHED_THE_LOOKUP = 'a key holding a null character reached the lookup';
 const GAMES_SET_NUMBER = '105';
 const SLUG_A = 'bos-mil-2026-12-09';
 const THIRD_FEED_ID = 'third-feed-made-up-id';
@@ -314,9 +319,27 @@ function answerRead(tables: Tables, request: CapturedRequest, unplanted: string[
   return { body: page };
 }
 
-async function startApp(tables: Tables, failure?: Failure): Promise<Running> {
+const asSent: ReadAs = (request) => request;
+
+/**
+ * Reads each request with every value cut at its first `mark`. Live, a real
+ * key followed by a null and letters was answered with the real key's row;
+ * `cutAt(NUL)` answers that key the same way, so its 404 here cannot come from
+ * this stand-in failing to match it.
+ */
+function cutAt(mark: string): ReadAs {
+  return (request) => {
+    const params = new URLSearchParams();
+    for (const [name, value] of request.params) params.append(name, value.split(mark)[0] ?? '');
+    return { ...request, params };
+  };
+}
+
+async function startApp(tables: Tables, failure?: Failure, readAs: ReadAs = asSent): Promise<Running> {
   const unplanted: string[] = [];
-  const fake = await startFakePostgrest((request) => failure?.(request) ?? answerRead(tables, request, unplanted));
+  const fake = await startFakePostgrest(
+    (request) => failure?.(request) ?? answerRead(tables, readAs(request), unplanted),
+  );
   fakes.push(fake);
   const config: Config = { ...BASE_CONFIG, supabaseUrl: fake.url };
   const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), fatal: vi.fn(), debug: vi.fn() };
@@ -439,6 +462,27 @@ async function expectHeldKeyAnswered(key: string): Promise<void> {
   expect((await read(held, detailPath(key))).status).toBe(200);
 }
 
+/**
+ * Sends the stand-in the read that `request` sent for `from`, for `to` instead,
+ * and returns the rows it answers: what the stand-in does with a key the app
+ * may never send it.
+ */
+async function askStandIn(
+  running: Running,
+  request: CapturedRequest | undefined,
+  from: string,
+  to: string,
+): Promise<unknown> {
+  const params = new URLSearchParams();
+  for (const [name, value] of request?.params ?? []) params.append(name, value === `eq.${from}` ? `eq.${to}` : value);
+  const response = await fetch(`${running.fake.url}${request?.path ?? ''}?${params.toString()}`);
+  return response.json();
+}
+
+function sentWholeKey(request: CapturedRequest | undefined, key: string): boolean {
+  return [...(request?.params.values() ?? [])].includes(`eq.${key}`);
+}
+
 beforeAll(async () => {
   await import('../src/app.js');
   vi.resetModules();
@@ -550,6 +594,114 @@ describe('GET /v1/games/:gameId/odds — whose numbers it serves', () => {
     for (const [key, status] of expected) {
       expect([key, (await read(running, oddsPath(key))).status]).toEqual([key, status]);
       expect([key, (await read(running, detailPath(key))).status]).toEqual([key, status]);
+    }
+  });
+});
+
+describe('GET /v1/games/:gameId and /odds — a key answers only for itself', () => {
+  it('answers 404 on both routes for a real key followed by an encoded null and letters, and reads nothing for it', async () => {
+    const running = await startApp(BOOK, undefined, cutAt(NUL));
+    const detail = await read(running, '/v1/games/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%00xy');
+    expect(detail.status).toBe(404);
+    expect(detail.body).toEqual(NOT_FOUND('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\u0000xy'));
+    const odds = await read(running, '/v1/games/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%00xy/odds');
+    expect(odds.status).toBe(404);
+    expect(odds.body).toEqual(NOT_FOUND('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\u0000xy'));
+    expect(running.fake.tables(), REACHED_THE_LOOKUP).toEqual([]);
+
+    const real = await read(running, oddsPath(KEY_A));
+    expect(real.status).toBe(200);
+    expect(real.body).toEqual(ODDS_A);
+    expect((await read(running, detailPath(KEY_A))).status).toBe(200);
+
+    // The stand-in, asked directly, answers that key with the real game's row, as the live system did.
+    const asked = running.fake.requests[0];
+    const handed = await askStandIn(running, asked, KEY_A, KEY_A_NULL_LETTERS);
+    expect(handed).toHaveLength(1);
+    expect(handed).toEqual(await askStandIn(running, asked, KEY_A, KEY_A));
+  });
+
+  it('answers 404 on both routes for every key holding a null character, wherever it sits, and reads nothing for any of them', async () => {
+    const running = await startApp(BOOK, undefined, cutAt(NUL));
+    const keys = [
+      `${KEY_A}${NUL}`,
+      `${KEY_A}${NUL}${NUL}zz`,
+      `${KEY_A}${NUL}${KEY_B}`,
+      `${KEY_B}${NUL}xy`,
+      `${KEY_A.slice(0, 8)}${NUL}${KEY_A.slice(8)}`,
+      `${NUL}${KEY_A}`,
+    ];
+    for (const key of keys) {
+      const detail = await read(running, detailPath(key));
+      expect([key, detail.status, detail.body]).toEqual([key, 404, NOT_FOUND(key)]);
+      const odds = await read(running, oddsPath(key));
+      expect([key, odds.status, odds.body]).toEqual([key, 404, NOT_FOUND(key)]);
+    }
+    expect(running.fake.tables(), REACHED_THE_LOOKUP).toEqual([]);
+
+    const real = await read(running, oddsPath(KEY_B));
+    expect(real.status).toBe(200);
+    expect(real.body).toEqual(ODDS_B);
+    expect((await read(running, detailPath(KEY_B))).status).toBe(200);
+  });
+
+  it("answers 404 on both routes when the database hands back another key's row, and 200 for the key that row holds", async () => {
+    const running = await startApp(BOOK, undefined, cutAt(TILDE));
+    const real = await read(running, oddsPath(KEY_A));
+    expect(real.status).toBe(200);
+    expect(real.body).toEqual(ODDS_A);
+    expect((await read(running, detailPath(KEY_A))).status).toBe(200);
+    expect((await read(running, oddsPath(KEY_B))).status).toBe(200);
+    expect((await read(running, detailPath(KEY_B))).status).toBe(200);
+    const asked = running.fake.requests[0];
+
+    const aliases: ReadonlyArray<[string, string]> = [
+      [`${KEY_A}${TILDE}xy`, KEY_A],
+      [`${KEY_A}${TILDE}`, KEY_A],
+      [`${KEY_A}${TILDE}${KEY_B}`, KEY_A],
+      [`${KEY_B}${TILDE}xy`, KEY_B],
+    ];
+    for (const [key, holder] of aliases) {
+      const reads = running.fake.requests.length;
+      const detail = await read(running, detailPath(key));
+      expect([key, detail.status, detail.body]).toEqual([key, 404, NOT_FOUND(key)]);
+      const odds = await read(running, oddsPath(key));
+      expect([key, odds.status, odds.body]).toEqual([key, 404, NOT_FOUND(key)]);
+
+      // Each route read the games row once, with the whole key, and read no odds after it.
+      const sent = running.fake.requests.slice(reads);
+      expect([key, running.fake.tables().slice(reads)]).toEqual([key, ['games', 'games']]);
+      expect([key, sent.map((request) => sentWholeKey(request, key))]).toEqual([key, [true, true]]);
+
+      // What the stand-in handed back for that key is the row of the real game it starts with.
+      const handed = await askStandIn(running, asked, KEY_A, key);
+      expect([key, handed]).toEqual([key, await askStandIn(running, asked, KEY_A, holder)]);
+      expect(handed).toHaveLength(1);
+    }
+  });
+
+  it('still answers 404 on both routes for an unknown key, a number, a key with query syntax, an encoded slash and a bare null, and 200 for a real key alone', async () => {
+    const running = await startApp(BOOK, undefined, cutAt(NUL));
+    const expected: ReadonlyArray<[string, string, number]> = [
+      ['/v1/games/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 200],
+      ['/v1/games/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 200],
+      ['/v1/games/dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 404],
+      ['/v1/games/105', '105', 404],
+      [
+        '/v1/games/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%2Cnetwork.eq.amoy',
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,network.eq.amoy',
+        404,
+      ],
+      ['/v1/games/%2F', '/', 404],
+      ['/v1/games/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa%2Fxy', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/xy', 404],
+      ['/v1/games/%00', '\u0000', 404],
+    ];
+    for (const [path, key, status] of expected) {
+      for (const route of [path, `${path}/odds`]) {
+        const answer = await read(running, route);
+        const body = status === 200 ? expect.objectContaining({ gameId: key }) : NOT_FOUND(key);
+        expect([route, answer.status, answer.body]).toEqual([route, status, body]);
+      }
     }
   });
 });

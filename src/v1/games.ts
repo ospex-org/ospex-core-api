@@ -67,6 +67,7 @@ import { logger } from '../lib/logger.js';
 import { getSupabase } from '../lib/supabase.js';
 import { SPORTS as VALID_SPORTS, isSport, type Sport } from '../lib/sports.js';
 import type { ApiError } from '../middleware/errorHandler.js';
+import { findGameByKey } from './utils/gameByKey.js';
 import { effectiveMatchTime } from './utils/gameTime.js';
 
 const DEFAULT_WINDOW_HOURS = 168;
@@ -408,7 +409,7 @@ export async function getGamesHandler(req: Request, res: Response): Promise<void
 
 export async function getGameByIdHandler(req: Request, res: Response): Promise<void> {
   const gameId = req.params.gameId;
-  if (gameId === undefined || gameId === '') {
+  if (typeof gameId !== 'string' || gameId === '') {
     res.status(400).json({
       error: 'gameId is required.',
       code: 'INVALID_PARAM',
@@ -417,28 +418,23 @@ export async function getGameByIdHandler(req: Request, res: Response): Promise<v
   }
 
   const { network } = loadConfig();
-  const sb = getSupabase();
 
   // (network, jsonodds_id) is the games table primary key — guaranteed
   // unique and immutable. We deliberately do NOT match against `slug`
   // here: slugs are mutable (writer renames them on doubleheader detect
-  // / reschedule) and unsafe to use as a stable lookup key.
-  const result = await sb
-    .from('games')
-    .select(GAMES_SELECT)
-    .eq('network', network)
-    .eq('jsonodds_id', gameId)
-    .maybeSingle();
+  // / reschedule) and unsafe to use as a stable lookup key. The lookup is
+  // the one the odds route uses, and answers a key only for itself.
+  const game = await findGameByKey(network, gameId, GAMES_SELECT);
 
-  if (result.error) {
-    logger.error({ err: result.error.message, gameId }, 'games: get-by-id query failed');
+  if (game.status === 'failed') {
+    logger.error({ err: game.message, gameId }, 'games: get-by-id query failed');
     res
       .status(500)
       .json({ error: 'Failed to fetch game.', code: 'INTERNAL_ERROR' } satisfies ApiError);
     return;
   }
 
-  if (result.data === null) {
+  if (game.status === 'not-found') {
     res.status(404).json({
       error: `Game not found: ${gameId}`,
       code: 'NOT_FOUND',
@@ -446,7 +442,7 @@ export async function getGameByIdHandler(req: Request, res: Response): Promise<v
     return;
   }
 
-  const row = result.data as unknown as GamesDbRow;
+  const row = game.row as unknown as GamesDbRow;
 
   let teams: Map<string, TeamInfo>;
   try {

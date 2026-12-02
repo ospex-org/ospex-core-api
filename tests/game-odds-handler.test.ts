@@ -118,7 +118,7 @@ describe('getGameOddsHandler — the key', () => {
     expect(refusedDb.reads).toEqual([]);
 
     use({ games: GAME_ROW, current_odds: NO_ODDS_ROWS });
-    expect((await call('/odds/anything')).status).toBe(200);
+    expect((await call(`/odds/${KEY}`)).status).toBe(200);
   });
 });
 

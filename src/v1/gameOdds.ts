@@ -12,8 +12,9 @@
  * stored value is null; it is never replaced with zero.
  *
  * The key is matched exactly. It is never read as a contest id, a games-set
- * number or a slug. The `games` row decides what is known, as on
- * `GET /v1/games/:gameId`, so the two routes agree on every key: a key with no
+ * number or a slug. The `games` row decides what is known, read through the
+ * same lookup as on `GET /v1/games/:gameId` (`findGameByKey`,
+ * `utils/gameByKey.ts`), so the two routes agree on every key: a key with no
  * `games` row on this network is a 404, whatever odds rows exist for it.
  */
 
@@ -22,6 +23,7 @@ import { loadConfig } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
 import { getSupabase } from '../lib/supabase.js';
 import type { ApiError } from '../middleware/errorHandler.js';
+import { findGameByKey, GAME_KEY_COLUMN } from './utils/gameByKey.js';
 import {
   CURRENT_ODDS_COLUMNS,
   rowToMarketOdds,
@@ -30,9 +32,7 @@ import {
   type TotalOdds,
 } from './utils/odds.js';
 
-const GAMES_TABLE = 'games';
 const ODDS_TABLE = 'current_odds';
-const KEY_COLUMN = 'jsonodds_id';
 const NETWORK_COLUMN = 'network';
 const GAME_READ_FAILED = 'game odds: games query failed';
 const ODDS_READ_FAILED = 'game odds: current_odds query failed';
@@ -61,17 +61,10 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
   }
 
   const { network } = loadConfig();
-  const sb = getSupabase();
+  const game = await findGameByKey(network, key, GAME_KEY_COLUMN);
 
-  const gameRes = await sb
-    .from(GAMES_TABLE)
-    .select(KEY_COLUMN)
-    .eq(NETWORK_COLUMN, network)
-    .eq(KEY_COLUMN, key)
-    .maybeSingle();
-
-  if (gameRes.error) {
-    logger.error({ err: gameRes.error.message, gameId: key }, GAME_READ_FAILED);
+  if (game.status === 'failed') {
+    logger.error({ err: game.message, gameId: key }, GAME_READ_FAILED);
     res.status(500).json({
       error: 'Failed to fetch game.',
       code: 'INTERNAL_ERROR',
@@ -79,7 +72,7 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
     return;
   }
 
-  if (gameRes.data === null) {
+  if (game.status === 'not-found') {
     res.status(404).json({
       error: `Game not found: ${key}`,
       code: 'NOT_FOUND',
@@ -87,11 +80,11 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
     return;
   }
 
-  const oddsRes = await sb
+  const oddsRes = await getSupabase()
     .from(ODDS_TABLE)
     .select(CURRENT_ODDS_COLUMNS)
     .eq(NETWORK_COLUMN, network)
-    .eq(KEY_COLUMN, key);
+    .eq(GAME_KEY_COLUMN, key);
 
   if (oddsRes.error) {
     logger.error({ err: oddsRes.error.message, gameId: key }, ODDS_READ_FAILED);
@@ -111,5 +104,5 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
     else odds.total = shape;
   }
 
-  res.status(200).json({ gameId: gameRes.data[KEY_COLUMN], odds } satisfies GameOddsResponse);
+  res.status(200).json({ gameId: key, odds } satisfies GameOddsResponse);
 }
