@@ -75,7 +75,8 @@ const MAX_WINDOW_HOURS = 720; // ~30 days
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
 
-interface TeamInfo {
+/** A team's name and abbreviation. */
+export interface TeamInfo {
   name: string;
   abbreviation: string;
 }
@@ -246,7 +247,10 @@ function dbRowToGameRow(row: GamesDbRow, teams: Map<string, TeamInfo>): GameRow 
   };
 }
 
-async function resolveTeams(rows: GamesDbRow[]): Promise<Map<string, TeamInfo>> {
+/** The teams' names and abbreviations by id, for the home and away teams of `rows`. Throws when the read fails. */
+export async function resolveTeams(
+  rows: readonly { home_team_id: string; away_team_id: string }[],
+): Promise<Map<string, TeamInfo>> {
   const teamIds = new Set<string>();
   for (const r of rows) {
     teamIds.add(r.home_team_id);

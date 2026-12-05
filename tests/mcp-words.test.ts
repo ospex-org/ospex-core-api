@@ -9,20 +9,20 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  backingLabel,
+  backingLabelV2,
   cleanName,
   formatEastern,
   formatEasternMs,
   formatHandicap,
   formatLine,
-  handicapFor,
+  handicapForV2,
   lineHeading,
   matchupLabel,
   parseLine,
-  pushSentence,
+  pushSentenceV2,
   resolveSide,
-  sideOf,
-  sidesOf,
+  sideOfV2,
+  sidesOfV2,
   teamLabel,
   teamsOf,
 } from '../src/mcp/words.js';
@@ -31,18 +31,18 @@ const TEAMS = { away: 'Tampa Bay Rays', home: 'Philadelphia Phillies' };
 
 describe('sides', () => {
   it('names a position type by its market', () => {
-    expect(sideOf('moneyline', 0)).toBe('away');
-    expect(sideOf('moneyline', 1)).toBe('home');
-    expect(sideOf('spread', 0)).toBe('away');
-    expect(sideOf('spread', 1)).toBe('home');
-    expect(sideOf('total', 0)).toBe('over');
-    expect(sideOf('total', 1)).toBe('under');
+    expect(sideOfV2('moneyline', 0)).toBe('away');
+    expect(sideOfV2('moneyline', 1)).toBe('home');
+    expect(sideOfV2('spread', 0)).toBe('away');
+    expect(sideOfV2('spread', 1)).toBe('home');
+    expect(sideOfV2('total', 0)).toBe('over');
+    expect(sideOfV2('total', 1)).toBe('under');
   });
 
   it('lists a market\'s two sides, upper first', () => {
-    expect(sidesOf('moneyline')).toEqual(['away', 'home']);
-    expect(sidesOf('spread')).toEqual(['away', 'home']);
-    expect(sidesOf('total')).toEqual(['over', 'under']);
+    expect(sidesOfV2('moneyline')).toEqual(['away', 'home']);
+    expect(sidesOfV2('spread')).toEqual(['away', 'home']);
+    expect(sidesOfV2('total')).toEqual(['over', 'under']);
   });
 });
 
@@ -65,11 +65,11 @@ describe('lines', () => {
 
   it('reads a stored spread line from each side', () => {
     // Stored lines are the away team's handicap.
-    expect(handicapFor('away', -15)).toBe(-15);
-    expect(handicapFor('home', -15)).toBe(15);
-    expect(handicapFor('away', 30)).toBe(30);
-    expect(handicapFor('home', 30)).toBe(-30);
-    expect(Object.is(handicapFor('home', 0), 0)).toBe(true);
+    expect(handicapForV2('away', -15)).toBe(-15);
+    expect(handicapForV2('home', -15)).toBe(15);
+    expect(handicapForV2('away', 30)).toBe(30);
+    expect(handicapForV2('home', 30)).toBe(-30);
+    expect(Object.is(handicapForV2('home', 0), 0)).toBe(true);
   });
 
   it('parses a line a caller wrote, to one decimal place and no further', () => {
@@ -108,19 +108,19 @@ describe('labels', () => {
   });
 
   it('says what each side of each market backs', () => {
-    expect(backingLabel('total', 'over', 70, TEAMS)).toBe('Over 7.0');
-    expect(backingLabel('total', 'under', 75, TEAMS)).toBe('Under 7.5');
-    expect(backingLabel('moneyline', 'away', 0, TEAMS)).toBe('Tampa Bay Rays (away) to win');
-    expect(backingLabel('moneyline', 'home', 0, TEAMS)).toBe('Philadelphia Phillies (home) to win');
+    expect(backingLabelV2('total', 'over', 70, TEAMS)).toBe('Over 7.0');
+    expect(backingLabelV2('total', 'under', 75, TEAMS)).toBe('Under 7.5');
+    expect(backingLabelV2('moneyline', 'away', 0, TEAMS)).toBe('Tampa Bay Rays (away) to win');
+    expect(backingLabelV2('moneyline', 'home', 0, TEAMS)).toBe('Philadelphia Phillies (home) to win');
   });
 
   it('writes a spread from the side being backed', () => {
     // Stored -15: the away team gives a run and a half.
-    expect(backingLabel('spread', 'away', -15, TEAMS)).toBe('Tampa Bay Rays (away) -1.5');
-    expect(backingLabel('spread', 'home', -15, TEAMS)).toBe('Philadelphia Phillies (home) +1.5');
+    expect(backingLabelV2('spread', 'away', -15, TEAMS)).toBe('Tampa Bay Rays (away) -1.5');
+    expect(backingLabelV2('spread', 'home', -15, TEAMS)).toBe('Philadelphia Phillies (home) +1.5');
     // Stored +30: the home team gives three.
-    expect(backingLabel('spread', 'away', 30, TEAMS)).toBe('Tampa Bay Rays (away) +3.0');
-    expect(backingLabel('spread', 'home', 30, TEAMS)).toBe('Philadelphia Phillies (home) -3.0');
+    expect(backingLabelV2('spread', 'away', 30, TEAMS)).toBe('Tampa Bay Rays (away) +3.0');
+    expect(backingLabelV2('spread', 'home', 30, TEAMS)).toBe('Philadelphia Phillies (home) -3.0');
   });
 
   it('heads a line by its market', () => {
@@ -351,108 +351,108 @@ describe('teamsOf', () => {
   });
 });
 
-describe('pushSentence', () => {
+describe('pushSentenceV2', () => {
   // A second pair of teams, so a name in a sentence is shown to come from the
   // teams passed in.
   const OTHERS = { away: 'Boston Red Sox', home: 'Chicago Cubs' };
 
   it('a moneyline pushes on a tie', () => {
-    expect(pushSentence('moneyline', 0, TEAMS)).toBe('A tie is a push: the stake is returned.');
-    expect(pushSentence('moneyline', 0, OTHERS)).toBe('A tie is a push: the stake is returned.');
+    expect(pushSentenceV2('moneyline', 0, TEAMS)).toBe('A tie is a push: the stake is returned.');
+    expect(pushSentenceV2('moneyline', 0, OTHERS)).toBe('A tie is a push: the stake is returned.');
   });
 
   it('a moneyline has no line, and whatever is passed as one is not read', () => {
     // 15 would answer null if it were read as a half point, and 20 would name
     // a team winning by two.
-    expect(pushSentence('moneyline', 15, TEAMS)).toBe('A tie is a push: the stake is returned.');
-    expect(pushSentence('moneyline', 20, TEAMS)).toBe('A tie is a push: the stake is returned.');
-    expect(pushSentence('moneyline', -20, TEAMS)).toBe('A tie is a push: the stake is returned.');
+    expect(pushSentenceV2('moneyline', 15, TEAMS)).toBe('A tie is a push: the stake is returned.');
+    expect(pushSentenceV2('moneyline', 20, TEAMS)).toBe('A tie is a push: the stake is returned.');
+    expect(pushSentenceV2('moneyline', -20, TEAMS)).toBe('A tie is a push: the stake is returned.');
   });
 
   it('a total on a whole number pushes on a combined score of exactly that number', () => {
-    expect(pushSentence('total', 70, TEAMS)).toBe(
+    expect(pushSentenceV2('total', 70, TEAMS)).toBe(
       'A combined score of exactly 7 is a push: the stake is returned.',
     );
-    expect(pushSentence('total', 80, TEAMS)).toBe(
+    expect(pushSentenceV2('total', 80, TEAMS)).toBe(
       'A combined score of exactly 8 is a push: the stake is returned.',
     );
-    expect(pushSentence('total', 100, TEAMS)).toBe(
+    expect(pushSentenceV2('total', 100, TEAMS)).toBe(
       'A combined score of exactly 10 is a push: the stake is returned.',
     );
-    expect(pushSentence('total', 2200, TEAMS)).toBe(
+    expect(pushSentenceV2('total', 2200, TEAMS)).toBe(
       'A combined score of exactly 220 is a push: the stake is returned.',
     );
   });
 
   it('a total names no team', () => {
-    expect(pushSentence('total', 70, OTHERS)).toBe(
+    expect(pushSentenceV2('total', 70, OTHERS)).toBe(
       'A combined score of exactly 7 is a push: the stake is returned.',
     );
   });
 
   it('a total is read by its size, as its heading and its backing are', () => {
     expect(lineHeading('total', -70)).toBe('Total 7.0');
-    expect(backingLabel('total', 'under', -70, TEAMS)).toBe('Under 7.0');
-    expect(backingLabel('total', 'over', -75, TEAMS)).toBe('Over 7.5');
-    expect(pushSentence('total', -70, TEAMS)).toBe(
+    expect(backingLabelV2('total', 'under', -70, TEAMS)).toBe('Under 7.0');
+    expect(backingLabelV2('total', 'over', -75, TEAMS)).toBe('Over 7.5');
+    expect(pushSentenceV2('total', -70, TEAMS)).toBe(
       'A combined score of exactly 7 is a push: the stake is returned.',
     );
   });
 
   it('a total on a half point cannot push', () => {
-    expect(pushSentence('total', 75, TEAMS)).toBeNull();
-    expect(pushSentence('total', 85, TEAMS)).toBeNull();
-    expect(pushSentence('total', 5, TEAMS)).toBeNull();
-    expect(pushSentence('total', 2205, TEAMS)).toBeNull();
+    expect(pushSentenceV2('total', 75, TEAMS)).toBeNull();
+    expect(pushSentenceV2('total', 85, TEAMS)).toBeNull();
+    expect(pushSentenceV2('total', 5, TEAMS)).toBeNull();
+    expect(pushSentenceV2('total', 2205, TEAMS)).toBeNull();
   });
 
   it('a spread on a half point cannot push, whichever team gives the points', () => {
-    expect(pushSentence('spread', -15, TEAMS)).toBeNull();
-    expect(pushSentence('spread', 15, TEAMS)).toBeNull();
-    expect(pushSentence('spread', -5, TEAMS)).toBeNull();
-    expect(pushSentence('spread', 5, TEAMS)).toBeNull();
-    expect(pushSentence('spread', 35, TEAMS)).toBeNull();
-    expect(pushSentence('spread', -105, TEAMS)).toBeNull();
+    expect(pushSentenceV2('spread', -15, TEAMS)).toBeNull();
+    expect(pushSentenceV2('spread', 15, TEAMS)).toBeNull();
+    expect(pushSentenceV2('spread', -5, TEAMS)).toBeNull();
+    expect(pushSentenceV2('spread', 5, TEAMS)).toBeNull();
+    expect(pushSentenceV2('spread', 35, TEAMS)).toBeNull();
+    expect(pushSentenceV2('spread', -105, TEAMS)).toBeNull();
   });
 
   it('a negative whole spread pushes when the AWAY team wins by exactly that many', () => {
     // The stored line is added to the away score. Stored -20: away - 2 equals
     // home, so the away team gave two and won by two.
-    expect(backingLabel('spread', 'away', -20, TEAMS)).toBe('Tampa Bay Rays (away) -2.0');
-    expect(pushSentence('spread', -20, TEAMS)).toBe(
+    expect(backingLabelV2('spread', 'away', -20, TEAMS)).toBe('Tampa Bay Rays (away) -2.0');
+    expect(pushSentenceV2('spread', -20, TEAMS)).toBe(
       'Tampa Bay Rays winning by exactly 2 is a push: the stake is returned.',
     );
-    expect(pushSentence('spread', -10, TEAMS)).toBe(
+    expect(pushSentenceV2('spread', -10, TEAMS)).toBe(
       'Tampa Bay Rays winning by exactly 1 is a push: the stake is returned.',
     );
-    expect(pushSentence('spread', -100, TEAMS)).toBe(
+    expect(pushSentenceV2('spread', -100, TEAMS)).toBe(
       'Tampa Bay Rays winning by exactly 10 is a push: the stake is returned.',
     );
-    expect(pushSentence('spread', -20, OTHERS)).toBe(
+    expect(pushSentenceV2('spread', -20, OTHERS)).toBe(
       'Boston Red Sox winning by exactly 2 is a push: the stake is returned.',
     );
   });
 
   it('a positive whole spread pushes when the HOME team wins by exactly that many', () => {
     // Stored +30: away + 3 equals home, so the home team gave three and won by three.
-    expect(backingLabel('spread', 'home', 30, TEAMS)).toBe('Philadelphia Phillies (home) -3.0');
-    expect(pushSentence('spread', 30, TEAMS)).toBe(
+    expect(backingLabelV2('spread', 'home', 30, TEAMS)).toBe('Philadelphia Phillies (home) -3.0');
+    expect(pushSentenceV2('spread', 30, TEAMS)).toBe(
       'Philadelphia Phillies winning by exactly 3 is a push: the stake is returned.',
     );
-    expect(pushSentence('spread', 10, TEAMS)).toBe(
+    expect(pushSentenceV2('spread', 10, TEAMS)).toBe(
       'Philadelphia Phillies winning by exactly 1 is a push: the stake is returned.',
     );
-    expect(pushSentence('spread', 100, TEAMS)).toBe(
+    expect(pushSentenceV2('spread', 100, TEAMS)).toBe(
       'Philadelphia Phillies winning by exactly 10 is a push: the stake is returned.',
     );
-    expect(pushSentence('spread', 30, OTHERS)).toBe(
+    expect(pushSentenceV2('spread', 30, OTHERS)).toBe(
       'Chicago Cubs winning by exactly 3 is a push: the stake is returned.',
     );
   });
 
   it('a spread of zero pushes on a tie and names nobody', () => {
-    expect(pushSentence('spread', 0, TEAMS)).toBe('A tie is a push: the stake is returned.');
-    expect(pushSentence('spread', -0, TEAMS)).toBe('A tie is a push: the stake is returned.');
+    expect(pushSentenceV2('spread', 0, TEAMS)).toBe('A tie is a push: the stake is returned.');
+    expect(pushSentenceV2('spread', -0, TEAMS)).toBe('A tie is a push: the stake is returned.');
   });
 });
 

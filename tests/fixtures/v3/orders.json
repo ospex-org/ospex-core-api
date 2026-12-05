@@ -1,0 +1,206 @@
+{
+  "note": "Made-up orders on made-up accounts, for hash vectors only. None was signed or sent. The games are the games set's 470 and 472; the scorers are the betting set's.",
+  "orders": [
+    {
+      "name": "maker-470-moneyline-hawks-227",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 227,
+        "riskAmount": "20000",
+        "nonce": "1",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0xca8b28989738562d503cad5abf6322c632709e93919f4d49dc5f438666e6ff3b"
+    },
+    {
+      "name": "bettor-470-moneyline-76ers-floor-178",
+      "order": {
+        "account": "0x4000000000000000000000000000000000000004",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 1,
+        "oddsTick": 178,
+        "riskAmount": "10000",
+        "nonce": "2",
+        "expiry": "1796386530",
+        "minFill": "10000"
+      },
+      "getOrderHash": "0xdfef835788f59c6df680cba571498b4f5aaf3f473ea5ea32f014d060867de476"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-166",
+      "order": {
+        "account": "0x2000000000000000000000000000000000000002",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 166,
+        "riskAmount": "15100",
+        "nonce": "3",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x315fc1bff22c27b2ab6362a6d580b7f75ede36b3ed3036b2ee05d6f40b1e7dd9"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-250",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 250,
+        "riskAmount": "20000",
+        "nonce": "4",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x62a283b7cd8832b87c19cd7f08af55a721f590c93b8ef2189225d9385646b7f7"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-200-minfill-2000",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 200,
+        "riskAmount": "20000",
+        "nonce": "5",
+        "expiry": "1796428800",
+        "minFill": "2000"
+      },
+      "getOrderHash": "0x40bf3cb3cb4cbd40314ebfb2e4a82e7c4fa659753e256b9a6284f73f2967fb15"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-200-minfill-1000",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 200,
+        "riskAmount": "20000",
+        "nonce": "6",
+        "expiry": "1796428800",
+        "minFill": "1000"
+      },
+      "getOrderHash": "0x1bb35a93d9f6fec01aefe7dbe675479e2e47c9c6c7be32cc18e3f9d481175754"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-150",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 150,
+        "riskAmount": "20000",
+        "nonce": "7",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x50df53a97bba2064ead814128e5b816ea1dec35028737528b12f8332d74e16c6"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-150-risk-100",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 150,
+        "riskAmount": "100",
+        "nonce": "8",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x6fe80f4972c5b0d7038134a025fd7e7c87bf3c9a7ad5e5e1cc158dba13bfe2a1"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-150-risk-200",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 150,
+        "riskAmount": "200",
+        "nonce": "9",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x75a5d9191359c6ee437ca0f1bd45f57e8f9db2386e03c8540a683973d98b6586"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-227-expiry-h-plus-2",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 227,
+        "riskAmount": "20000",
+        "nonce": "10",
+        "expiry": "1796386502",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x9c53124af87aed9dd9e0081d8f88acf86135f5104fc32f9eddeafd7228fc6cb1"
+    },
+    {
+      "name": "maker-470-spread-76ers-minus-1.5-191",
+      "order": {
+        "account": "0x3000000000000000000000000000000000000003",
+        "gameId": "470",
+        "scorer": "0x25aF853CC156722D8df37832C8968C7170e6e48A",
+        "lineTicks": 15,
+        "positionType": 1,
+        "oddsTick": 191,
+        "riskAmount": "50000",
+        "nonce": "11",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x2417a0417f09e40663dade86a9bbb375f150a8656d18899ad83d87e17e7a7f59"
+    },
+    {
+      "name": "maker-472-total-over-6.5-210",
+      "order": {
+        "account": "0x3000000000000000000000000000000000000003",
+        "gameId": "472",
+        "scorer": "0x7F3941756F1333385782bbFfFdB360836E576cd6",
+        "lineTicks": 65,
+        "positionType": 0,
+        "oddsTick": 210,
+        "riskAmount": "30000",
+        "nonce": "12",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "getOrderHash": "0x084f97a75f4e6873b90546d979965ba042dd3e0de86faea1b473eb25506192e6"
+    }
+  ],
+  "contract": {
+    "read": "the matching contract's getOrderHash and ORDER_TYPEHASH, at block B, by its hash, requireCanonical",
+    "block": {
+      "number": "98480216",
+      "hash": "0x405909b12a6efd7d799e6a4a3528ac2e367d79ae084fe8f74deff3bf5227566b",
+      "time": "1796425814"
+    },
+    "orderTypehash": "0x9f84ebcb32dbe12642da2b9008bc0ec2e6332472ec69f27f13e8abebbb92934c"
+  }
+}

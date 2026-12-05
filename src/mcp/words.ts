@@ -38,13 +38,13 @@ export interface Teams {
 }
 
 /** The side a position type is, in this market. */
-export function sideOf(market: MarketType, positionType: 0 | 1): Side {
+export function sideOfV2(market: MarketType, positionType: 0 | 1): Side {
   if (market === 'total') return positionType === 0 ? 'over' : 'under';
   return positionType === 0 ? 'away' : 'home';
 }
 
 /** The two sides of a market, Upper first. */
-export function sidesOf(market: MarketType): readonly [Side, Side] {
+export function sidesOfV2(market: MarketType): readonly [Side, Side] {
   return market === 'total' ? ['over', 'under'] : ['away', 'home'];
 }
 
@@ -65,7 +65,7 @@ export function formatHandicap(lineTicks: number): string {
 }
 
 /** A spread's stored line, as the handicap of the given side. */
-export function handicapFor(side: 'away' | 'home', lineTicks: number): number {
+export function handicapForV2(side: 'away' | 'home', lineTicks: number): number {
   const ticks = side === 'away' ? lineTicks : -lineTicks;
   return ticks === 0 ? 0 : ticks;
 }
@@ -90,6 +90,7 @@ export function parseLine(input: number): ParsedLine {
 // ── labels ─────────────────────────────────────────────────────────────
 
 const NAME_MAX_LENGTH = 80;
+const MS_PER_SECOND = 1000;
 
 /**
  * A team's name as one line of plain text. Names are the only text a person
@@ -138,12 +139,12 @@ export function teamLabel(side: 'away' | 'home', teams: Teams): string {
  *     moneyline   Philadelphia Phillies (home) to win
  *     spread      Philadelphia Phillies (home) -1.5
  */
-export function backingLabel(market: MarketType, side: Side, lineTicks: number, teams: Teams): string {
+export function backingLabelV2(market: MarketType, side: Side, lineTicks: number, teams: Teams): string {
   if (side === 'over' || side === 'under') {
     return `${side === 'over' ? 'Over' : 'Under'} ${formatLine(Math.abs(lineTicks))}`;
   }
   if (market === 'spread') {
-    return `${teamLabel(side, teams)} ${formatHandicap(handicapFor(side, lineTicks))}`;
+    return `${teamLabel(side, teams)} ${formatHandicap(handicapForV2(side, lineTicks))}`;
   }
   return `${teamLabel(side, teams)} to win`;
 }
@@ -168,7 +169,7 @@ const PUSH_RETURNS = 'the stake is returned.';
  * A spread or total on a half point has no score that lands on it. Every
  * sentence says what a push does, for a reader who has not met the word.
  */
-export function pushSentence(market: MarketType, lineTicks: number, teams: Teams): string | null {
+export function pushSentenceV2(market: MarketType, lineTicks: number, teams: Teams): string | null {
   if (market === 'moneyline') return `A tie is a push: ${PUSH_RETURNS}`;
   if (lineTicks % 10 !== 0) return null;
   const points = Math.abs(lineTicks) / 10;
@@ -276,4 +277,71 @@ export function formatEastern(timestamp: string, seconds = false): string | null
   const micros = parseTimestampMicros(timestamp);
   if (micros === null) return null;
   return formatEasternMs(Number(micros / 1000n), seconds);
+}
+
+/** The side a position type takes in a v3 market: 0 is home or over, 1 is away or under. */
+export function sideOfPosition(market: MarketType, positionType: 0 | 1): Side {
+  if (market === 'total') return positionType === 0 ? 'over' : 'under';
+  return positionType === 0 ? 'home' : 'away';
+}
+
+/** A side's position type in a v3 market: home and over are 0, away and under are 1. */
+export function positionOfSide(side: Side): 0 | 1 {
+  return side === 'home' || side === 'over' ? 0 : 1;
+}
+
+/** Why a bettor's line names no v3 market. */
+export type LineRefusal = 'LINE_NOT_TAKEN' | 'LINE_REQUIRED' | 'TOTAL_NEGATIVE';
+
+/**
+ * A v3 market's lineTicks from the side bet on and its line in ticks: a moneyline's is 0 and takes no line;
+ * a spread's is the home side's handicap, so away +3.5 is -35 and home +1.5 is 15; a total's is its points, never negative.
+ */
+export function marketLineTicks(
+  market: MarketType,
+  side: Side,
+  lineTicks: number | null,
+):
+  | { ok: true; lineTicks: number }
+  | { ok: false; refusal: Exclude<LineRefusal, 'TOTAL_NEGATIVE'> }
+  | { ok: false; refusal: 'TOTAL_NEGATIVE'; lineTicks: number } {
+  if (market === 'moneyline') return lineTicks === null ? { ok: true, lineTicks: 0 } : { ok: false, refusal: 'LINE_NOT_TAKEN' };
+  if (lineTicks === null) return { ok: false, refusal: 'LINE_REQUIRED' };
+  if (market === 'total') return lineTicks < 0 ? { ok: false, refusal: 'TOTAL_NEGATIVE', lineTicks } : { ok: true, lineTicks };
+  return { ok: true, lineTicks: sideHandicap(side === 'home' ? 'home' : 'away', lineTicks) };
+}
+
+/** A spread side's handicap in ticks, from the v3 market's lineTicks, which is the home side's. */
+export function sideHandicap(side: 'away' | 'home', lineTicks: number): number {
+  const ticks = side === 'home' ? lineTicks : -lineTicks;
+  return ticks === 0 ? 0 : ticks;
+}
+
+/** What a v3 bet backs, in words, its team quoted: `"Philadelphia 76ers" (away) to win`, `"Atlanta Hawks" (home) +1.5`, `Over 227.0`. */
+export function betLabel(market: MarketType, side: Side, lineTicks: number, teams: Teams): string {
+  if (side === 'over' || side === 'under') return `${side === 'over' ? 'Over' : 'Under'} ${formatLine(lineTicks)}`;
+  const team = `${quoted(side === 'away' ? teams.away : teams.home)} (${side})`;
+  if (market === 'spread') return `${team} ${formatHandicap(sideHandicap(side, lineTicks))}`;
+  return `${team} to win`;
+}
+
+/** A v3 price as the tools say it: American odds with the decimal odds beside them, "-127 (1.78)". */
+export function priceText(price: { american: string; decimal: string }): string {
+  return `${price.american} (${price.decimal})`;
+}
+
+/** Text from the chain or the order book, on one line, within the name bound, and quoted so it reads as data and not as part of the sentence around it. */
+export function quoted(text: string): string {
+  return JSON.stringify(cleanName(text));
+}
+
+/** A block as the tools name it: its number, and its time in Eastern time. */
+export function blockText(block: { number: string; time: string }): string {
+  const time = formatEasternMs(Number(block.time) * MS_PER_SECOND, true);
+  return time === null ? `block ${block.number}` : `block ${block.number} (${time})`;
+}
+
+/** A time in seconds since the epoch, in Eastern time, or the seconds themselves where they cannot be shown. */
+export function secondsText(seconds: string): string {
+  return formatEasternMs(Number(seconds) * MS_PER_SECOND) ?? `${seconds} s`;
 }

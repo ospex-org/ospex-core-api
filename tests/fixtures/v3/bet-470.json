@@ -1,0 +1,131 @@
+{
+  "request": "GET /v1/bets/0xdfef835788f59c6df680cba571498b4f5aaf3f473ea5ea32f014d060867de476?account=0x4000000000000000000000000000000000000004",
+  "note": "The example answer for game 470. Chain values are the games set's at block 98454007; the quote, the courier's blocks and the bet are made up.",
+  "answer": {
+    "orderHash": "0xdfef835788f59c6df680cba571498b4f5aaf3f473ea5ea32f014d060867de476",
+    "courier": {
+      "shown": true,
+      "value": {
+        "kind": "order",
+        "role": "take",
+        "order": {
+          "account": "0x4000000000000000000000000000000000000004",
+          "gameId": "470",
+          "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+          "lineTicks": 0,
+          "positionType": 1,
+          "oddsTick": 178,
+          "riskAmount": "10000",
+          "nonce": "2",
+          "expiry": "1796386530",
+          "minFill": "10000"
+        },
+        "recordNumber": 8,
+        "ended": null,
+        "says": {
+          "state": "confirmed",
+          "cross": {
+            "state": "confirmed",
+            "handOffs": 1,
+            "message": "The courier's own sentence for a confirmed Cross.",
+            "block": {
+              "number": "98454020",
+              "hash": "0xa5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+            },
+            "final": {
+              "number": "98454030",
+              "hash": "0xc3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+              "time": "1796386550"
+            },
+            "betFilled": "9906",
+            "legs": [
+              {
+                "position": 0,
+                "orderHash": "0xca8b28989738562d503cad5abf6322c632709e93919f4d49dc5f438666e6ff3b",
+                "account": "0x1000000000000000000000000000000000000001",
+                "oddsTick": 227,
+                "makerRisk": "7800",
+                "takerRisk": "9906"
+              }
+            ],
+            "reconciled": true
+          }
+        }
+      }
+    },
+    "chain": {
+      "shown": true,
+      "value": {
+        "final": {
+          "number": "98454040",
+          "hash": "0xd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+          "time": "1796386570"
+        },
+        "filled": "9906",
+        "fillState": {
+          "shown": true,
+          "value": "part"
+        },
+        "expiredAtFinal": {
+          "shown": true,
+          "value": true
+        }
+      }
+    },
+    "legs": {
+      "shown": true,
+      "value": [
+        {
+          "position": 0,
+          "orderHash": "0xca8b28989738562d503cad5abf6322c632709e93919f4d49dc5f438666e6ff3b",
+          "account": "0x1000000000000000000000000000000000000001",
+          "oddsTick": 227,
+          "makerRisk": "7800",
+          "takerRisk": "9906"
+        }
+      ]
+    },
+    "afterGame": {
+      "shown": true,
+      "value": {
+        "final": {
+          "number": "98454040",
+          "hash": "0xd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+          "time": "1796386570"
+        },
+        "status": "verified",
+        "scores": {
+          "shown": false,
+          "why": "not-scored"
+        },
+        "market": {
+          "shown": true,
+          "value": {
+            "marketId": "1",
+            "status": "open",
+            "outcome": "none"
+          }
+        },
+        "positions": {
+          "shown": true,
+          "value": {
+            "account": "0x4000000000000000000000000000000000000004",
+            "homeOrOver": {
+              "risk": "0",
+              "profit": "0",
+              "side": 0,
+              "claimed": false
+            },
+            "awayOrUnder": {
+              "risk": "9906",
+              "profit": "7800",
+              "side": 1,
+              "claimed": false
+            }
+          }
+        },
+        "claimable": "not yet established"
+      }
+    }
+  }
+}

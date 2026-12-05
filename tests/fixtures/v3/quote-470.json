@@ -1,0 +1,87 @@
+{
+  "request": "GET /v1/quote?gameId=470&market=moneyline&side=away&stake=0.01",
+  "note": "The example answer for game 470. Chain values are the games set's at block 98454007; the quote, the courier's blocks and the bet are made up.",
+  "answer": {
+    "prepared": true,
+    "block": {
+      "number": "98454007",
+      "hash": "0xe57b248322f7256753af79a5bf33e719a33af010a365bd54f171398376f4f45e",
+      "time": "1796386500"
+    },
+    "game": {
+      "gameId": "470",
+      "league": "nba",
+      "home": "Atlanta Hawks",
+      "away": "Philadelphia 76ers",
+      "referenceKey": "56e30121-85e5-4578-aa19-f9e1b29ba158",
+      "status": "verified",
+      "start": "1796428800",
+      "closesAt": "1796515200"
+    },
+    "market": {
+      "market": "moneyline",
+      "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+      "lineTicks": 0
+    },
+    "side": "away",
+    "positionType": 1,
+    "team": "Philadelphia 76ers",
+    "quote": {
+      "orderHash": "0xca8b28989738562d503cad5abf6322c632709e93919f4d49dc5f438666e6ff3b",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 227,
+        "riskAmount": "20000",
+        "nonce": "1",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "observed": {
+        "remaining": "20000",
+        "payable": "20000",
+        "recordNumber": 7,
+        "bettorPrice": "1.78",
+        "perLot": {
+          "bettor": 127,
+          "maker": 100
+        }
+      },
+      "page": {
+        "block": {
+          "number": "98454010",
+          "hash": "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "time": "1796386506"
+        },
+        "final": {
+          "number": "98453976",
+          "hash": "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+          "time": "1796386438"
+        }
+      }
+    },
+    "preview": {
+      "stake": "10000",
+      "fill": "9906",
+      "win": "7800",
+      "left": "94",
+      "priceNow": {
+        "american": "-127",
+        "decimal": "1.78"
+      },
+      "floorOddsTick": 178,
+      "worstPrice": {
+        "american": "-128",
+        "decimal": "1.78"
+      },
+      "acceptedFrom": "9901",
+      "acceptedTo": "10000",
+      "minFill": "10000"
+    },
+    "pagesRead": 1,
+    "complete": true
+  }
+}

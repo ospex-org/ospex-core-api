@@ -68,19 +68,16 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { isJsonContentType } from '@modelcontextprotocol/sdk/shared/mediaType.js';
 import { isJSONRPCRequest } from '@modelcontextprotocol/sdk/types.js';
 import { formatError, logger } from '../lib/logger.js';
-import { getSupabase } from '../lib/supabase.js';
-import type { ScorerAddresses } from '../lib/speculation.js';
 import { mcpRateLimit } from '../middleware/rateLimit.js';
-import type { ToolContext } from './context.js';
+import type { OpenReads } from '../v3/reads.js';
 import { buildMcpServer } from './server.js';
 
 /** The largest request body read: 1 MiB, the limit the rest of the API applies. */
 export const MCP_MAX_BODY_BYTES = 1024 * 1024;
 
 export interface McpRouterConfig {
-  network: string;
-  scorers: ScorerAddresses | undefined;
-  takeLinkBaseUrl: string;
+  /** Starts each tool call's reads, or answers null when the service is not configured to read the order book. */
+  open: OpenReads;
 }
 
 interface JsonRpcError {
@@ -217,14 +214,6 @@ export function createMcpRouter(config: McpRouterConfig): Router {
   const router = Router();
   router.use(mcpRateLimit);
 
-  const context = (): ToolContext => ({
-    sb: getSupabase(),
-    network: config.network,
-    scorers: config.scorers,
-    takeLinkBaseUrl: config.takeLinkBaseUrl,
-    nowMs: Date.now(),
-  });
-
   /** The messages a request carried, as the handler saw them. Filled in as they are served. */
   const seenBy = new WeakMap<Response, Described[]>();
 
@@ -266,7 +255,7 @@ export function createMcpRouter(config: McpRouterConfig): Router {
     }
 
     const seen = seenBy.get(res) ?? [];
-    const server = buildMcpServer(context);
+    const server = buildMcpServer(config.open);
     const transport = new StreamableHTTPServerTransport({
       enableJsonResponse: true,
       maxRequestBodySize: MCP_MAX_BODY_BYTES,

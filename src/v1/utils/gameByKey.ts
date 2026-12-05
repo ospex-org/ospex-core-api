@@ -15,6 +15,7 @@
  * Either way the caller answers as it does for an unknown key.
  */
 
+import { isRecord } from '../../lib/guards.js';
 import { getSupabase } from '../../lib/supabase.js';
 
 /** The `games` column that holds a game's key. */
@@ -28,10 +29,6 @@ export type GameByKey =
   | { status: 'found'; row: Record<string, unknown> }
   | { status: 'not-found' }
   | { status: 'failed'; message: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * Reads the `games` row on `network` whose key is `key`, selecting `columns`.
