@@ -51,6 +51,8 @@ import { getBenchmarkProfileHandler } from './benchmark/profile.js';
 import { getBenchmarkStatsHandler } from './benchmark/stats.js';
 import { benchmarkCacheKey, serveCachedBenchmark } from './benchmark/cache.js';
 import { loadConfig } from '../lib/env.js';
+import type { OpenReads } from '../v3/reads.js';
+import { v3Handlers } from './v3Reads.js';
 
 /**
  * Versioned public API. Endpoints migrate here in batches from
@@ -62,6 +64,16 @@ import { loadConfig } from '../lib/env.js';
  * positions.ts for the same static-prefix-first discipline).
  */
 export const v1Router: Router = Router();
+
+/** The v3 reads' routes, under the read limiter: the open games and their book, one bet's preview, and one bet. */
+export function v3Router(open: OpenReads): Router {
+  const router = Router();
+  const handlers = v3Handlers(open);
+  router.get('/markets', readRateLimit, asyncHandler(handlers.markets));
+  router.get('/quote', readRateLimit, asyncHandler(handlers.quote));
+  router.get('/bets/:orderHash', readRateLimit, asyncHandler(handlers.bet));
+  return router;
+}
 
 // ── Writes ────────────────────────────────────────────────────────────
 v1Router.post(

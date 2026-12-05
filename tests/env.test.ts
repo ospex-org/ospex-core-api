@@ -327,3 +327,100 @@ describe('loadConfig — MCP_TAKE_LINK_BASE_URL parsing', () => {
     expect(isTakeLinkOrigin('https://a.-b')).toBe(false);
   });
 });
+
+/** What every place but the error log was given while the variable was read as `value`, or while it was unset. */
+function othersWritten(value: string | undefined): unknown[][][] {
+  const sinks = [
+    vi.spyOn(logger, 'fatal').mockImplementation(() => undefined),
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined),
+    vi.spyOn(logger, 'info').mockImplementation(() => undefined),
+    vi.spyOn(logger, 'debug').mockImplementation(() => undefined),
+    vi.spyOn(console, 'error').mockImplementation(() => undefined),
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined),
+    vi.spyOn(console, 'log').mockImplementation(() => undefined),
+    vi.spyOn(console, 'info').mockImplementation(() => undefined),
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true),
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true),
+  ];
+  if (value === undefined) delete process.env.COURIER_URL;
+  else process.env.COURIER_URL = value;
+  __resetConfigCache();
+  loadConfig();
+  const calls = sinks.map((sink) => sink.mock.calls.map((call) => [...call]));
+  for (const sink of sinks) sink.mockRestore();
+  return calls;
+}
+
+describe('loadConfig — COURIER_URL parsing', () => {
+  const MESSAGE = 'COURIER_URL must be an https origin with no path; the v3 tools start not configured';
+  let savedEnv: NodeJS.ProcessEnv;
+
+  beforeEach(() => {
+    savedEnv = process.env;
+    process.env = {
+      NODE_ENV: 'test',
+      NETWORK: 'polygon',
+      SUPABASE_URL: 'http://localhost',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+    };
+    __resetConfigCache();
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`process.exit(${String(code ?? '')}) called`);
+    });
+  });
+
+  afterEach(() => {
+    process.env = savedEnv;
+    __resetConfigCache();
+    vi.restoreAllMocks();
+  });
+
+  it('leaves the order book unconfigured when unset or set to nothing, and says nothing', () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    expect(loadConfig()).not.toHaveProperty('courierUrl');
+    process.env.COURIER_URL = '';
+    __resetConfigCache();
+    expect(loadConfig()).not.toHaveProperty('courierUrl');
+    expect(error).not.toHaveBeenCalled();
+    expect(process.exit).not.toHaveBeenCalled();
+  });
+
+  for (const origin of ['https://courier.example', 'https://courier.example:8443', 'HTTPS://Courier.Example', 'https://a-b.example']) {
+    it(`takes ${origin}, as given`, () => {
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+      process.env.COURIER_URL = origin;
+      expect(loadConfig().courierUrl).toBe(origin);
+      expect(error).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const bad of [
+    'http://courier.example',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'https://courier.example/',
+    'https://courier.example/v1',
+    'https://courier.example?next=1',
+    'https://courier.example#book',
+    'https://user:secret@courier.example',
+    'https://courier.example:99999',
+    'https://.courier.example',
+    'https://courier..example',
+    'https://courier-.example',
+    'courier.example',
+    'ftp://courier.example',
+    ' https://courier.example',
+    'https://courier.example\n',
+  ]) {
+    it(`refuses ${JSON.stringify(bad)}: the service starts unconfigured, and the line names the variable alone`, () => {
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+      const unset = othersWritten(undefined);
+      expect(error).not.toHaveBeenCalled();
+      const refused = othersWritten(bad);
+      expect(loadConfig()).not.toHaveProperty('courierUrl');
+      expect(process.exit).not.toHaveBeenCalled();
+      expect(error.mock.calls).toEqual([[{ var: 'COURIER_URL' }, MESSAGE]]);
+      expect(refused).toEqual(unset);
+    });
+  }
+});
