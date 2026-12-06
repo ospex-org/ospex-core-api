@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { LOT } from '../../lib/bettingSet.js';
 import { readQuote } from '../../v3/quote.js';
 import {
   quoteRequest,
@@ -94,7 +95,8 @@ function preparedText(prepared: QuotePrepared): string[] {
     `Market: ${prepared.market.market}${line}. The bettor's position type is ${String(prepared.positionType)}.`,
     `The quote: order ${quote.orderHash}, from the book at ${blockText(quote.page.block)}, ${usdc(quote.observed.remaining)} of its stake left.`,
     `Price now: ${priceText(preview.priceNow)}. If it fills as read: ${usdc(preview.fill)} staked to win ${usdc(preview.win)}, ${usdc(preview.left)} of the stake left unfilled.`,
-    `The bet's order would carry odds tick ${String(preview.floorOddsTick)}: it fills at ${priceText(preview.worstPrice)} or better, for a stake from ${usdc(preview.acceptedFrom)} to ${usdc(preview.acceptedTo)}, and nothing under ${usdc(preview.minFill)}.`,
+    `The bet's order would carry odds tick ${String(preview.floorOddsTick)} and a minimum fill of ${usdc(preview.minFill)}: it cannot fill at a price worse than ${priceText(preview.worstPrice)}, and a fill takes from ${usdc(preview.acceptedFrom)} to ${usdc(preview.acceptedTo)} of the stake.`,
+    `A fill may end under that minimum only when less than one lot, ${usdc(LOT.toString())}, of the stake is left.`,
   ];
   if (prepared.better !== undefined) lines.push(passedOverLine(prepared.better));
   lines.push(`${NOTHING_PLACED} This preview is as of ${blockText(prepared.block)}: the quote can be taken by someone else, cancelled or expire before a bet is placed.`);

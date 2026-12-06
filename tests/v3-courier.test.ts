@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BETTING_SET } from '../src/lib/bettingSet.js';
 import { logger } from '../src/lib/logger.js';
-import { courierClient, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS, type MarketPageAsk } from '../src/v3/courier.js';
+import { MAX_ODDS_TICK, MIN_ODDS_TICK } from '../src/lib/bettingSet.js';
+import { courierClient, MAX_BODY_BYTES, REQUEST_TIMEOUT_MS, type CourierTransport, type MarketPageAsk } from '../src/v3/courier.js';
 import { deadlineIn } from '../src/v3/deadline.js';
 import {
   COURIER_PLACEHOLDER,
@@ -17,6 +18,7 @@ import {
   type CourierResponder,
   type FakeCourier,
 } from './helpers/fakeCourier.js';
+import { bettorDecimal } from './helpers/v3Fixtures.js';
 import { L, LF, P, PF } from './helpers/v3World.js';
 
 const O1 = '0xca8b28989738562d503cad5abf6322c632709e93919f4d49dc5f438666e6ff3b';
@@ -30,6 +32,9 @@ const AFTER_DEADLINE_WAIT_MS = 300;
 const REQUESTS_PAST_THE_LIMIT = 10;
 const TIMER_SLACK_MS = 100;
 const LONG_TEST_MS = 10_000;
+const IN_FLIGHT = 4;
+const WITNESS_DEADLINE_MS = 20;
+const TICKS_PER_PAGE = 1000;
 
 const ORDER_O1 = {
   account: MAKER,
@@ -337,4 +342,54 @@ describe('the courier client: four at once, and the deadline', () => {
     expect(took).toBeGreaterThanOrEqual(REQUEST_TIMEOUT_MS - TIMER_SLACK_MS);
     expect(took).toBeLessThan(DEADLINE_MS);
   }, LONG_TEST_MS);
+});
+
+describe('the courier client: a waiting read and the clock', () => {
+  it('starts no waiting read once the clock has passed the deadline, while the abort has not yet been delivered', async () => {
+    const fake = await courier((_, index) => (index === 0 ? { body: page({ A: sidePageBody('A', [], 'book'), B: sidePageBody('B', [], 'book') }) } : { hang: true }));
+    const started: string[] = [];
+    const counted: CourierTransport = (target, init) => {
+      started.push(target);
+      return fake.transport(target, init);
+    };
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const deadline = deadlineIn(WITNESS_DEADLINE_MS);
+    vi.useRealTimers();
+    const c = courierClient(COURIER_PLACEHOLDER, counted, deadline);
+    const reads = Array.from({ length: IN_FLIGHT + 1 }, () => c.marketPage(ASK_ML));
+    expect(started, 'requests started before the deadline').toHaveLength(IN_FLIGHT);
+    clock.mockReturnValue(start + WITNESS_DEADLINE_MS + 1);
+    const answers = await Promise.all(reads);
+    expect(deadline.signal.aborted).toBe(false);
+    expect(started, 'requests started by the end').toHaveLength(IN_FLIGHT);
+    expect(answers[IN_FLIGHT]).toEqual({ ok: false, why: 'not-read-in-time' });
+  });
+});
+
+describe("the courier client: a quote's price is its tick's", () => {
+  it('takes, for every allowed tick, the decimal price written by the rule, two places, rounded down', async () => {
+    const ticks = Array.from({ length: MAX_ODDS_TICK - MIN_ODDS_TICK + 1 }, (_, i) => MIN_ODDS_TICK + i);
+    const pages: number[][] = [];
+    for (let i = 0; i < ticks.length; i += TICKS_PER_PAGE) pages.push(ticks.slice(i, i + TICKS_PER_PAGE));
+    const fake = await courier((_, index) => ({
+      body: page({ A: sidePageBody('A', (pages[index] ?? []).map((tick) => quoteBody({ ...QUOTE_O1, oddsTick: tick, bettorPrice: bettorDecimal(tick) })), 'book') }),
+    }));
+    const c = client(fake);
+    let taken = 0;
+    for (let n = 0; n < pages.length; n += 1) {
+      const read = await c.marketPage({ ...ASK_ML, side: 'A' });
+      expect(read, `page ${String(n)}`).toMatchObject({ ok: true });
+      taken += read.ok ? (read.value.sides.A?.quotes.length ?? 0) : 0;
+    }
+    expect(taken).toBe(ticks.length);
+  }, LONG_TEST_MS);
+
+  it("refuses the price 101.00 on tick 210 as the courier's malformed answer, and takes 1.90", async () => {
+    const tick210 = (bettorPrice: string) => ({ body: page({ A: sidePageBody('A', [quoteBody({ ...QUOTE_O1, oddsTick: 210, bettorPrice })], 'book') }) });
+    expect(await client(await courier(() => tick210('101.00'))).marketPage({ ...ASK_ML, side: 'A' })).toEqual({ ok: false, why: 'courier-malformed' });
+    const taken = await client(await courier(() => tick210('1.90'))).marketPage({ ...ASK_ML, side: 'A' });
+    expect(taken.ok && taken.value.sides.A?.quotes[0]?.bettorPrice).toBe('1.90');
+  });
 });

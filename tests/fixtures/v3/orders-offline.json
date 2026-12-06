@@ -1,0 +1,147 @@
+{
+  "note": "Offline-derived order hashes: made-up orders on made-up accounts, never signed, sent or read from a contract. Each hash is the EIP-712 digest computed with Foundry's cast 1.10.0, which first recomputed every contract-read vector of orders.json to its getOrderHash.",
+  "label": "offline-derived",
+  "encoder": "Foundry's cast 1.10.0: keccak, abi-encode and concat-hex",
+  "domain": {
+    "type": "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
+    "name": "Ospex",
+    "version": "3",
+    "chainId": "137",
+    "verifyingContract": "0x313A01816Be4c56537B054FD7343145030AC0Ce2",
+    "typehash": "0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f",
+    "separator": "0xf3afde972f45889dc1aa080d9069fc28cd29ad67192a6ab307f0b3fcb1c82308"
+  },
+  "orderType": "OspexOrder(address account,uint256 gameId,address scorer,int32 lineTicks,uint8 positionType,uint16 oddsTick,uint256 riskAmount,uint256 nonce,uint256 expiry,uint256 minFill)",
+  "orderTypehash": "0x9f84ebcb32dbe12642da2b9008bc0ec2e6332472ec69f27f13e8abebbb92934c",
+  "digest": "keccak256(0x1901 ++ separator ++ keccak256(abi.encode(orderTypehash, the ten fields in order)))",
+  "orders": [
+    {
+      "name": "maker-470-moneyline-hawks-227-minfill-100",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 227,
+        "riskAmount": "100",
+        "nonce": "13",
+        "expiry": "1796428800",
+        "minFill": "100"
+      },
+      "hash": "0x5878452332e175fe085bf010e15e63f6978a7ac60f44c8ba8fdae48c7d173188"
+    },
+    {
+      "name": "maker-470-moneyline-hawks-200-expiry-h-plus-1000",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 200,
+        "riskAmount": "10000",
+        "nonce": "14",
+        "expiry": "1796387500",
+        "minFill": "0"
+      },
+      "hash": "0xa5ba6d6f4c2444ac6c586df3efef3c6dcecc260b0275246f0c352b0f27ececf2"
+    },
+    {
+      "name": "maker-472-spread-islanders-minus-1.5-225",
+      "order": {
+        "account": "0x3000000000000000000000000000000000000003",
+        "gameId": "472",
+        "scorer": "0x25aF853CC156722D8df37832C8968C7170e6e48A",
+        "lineTicks": -15,
+        "positionType": 0,
+        "oddsTick": 225,
+        "riskAmount": "20000",
+        "nonce": "15",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "hash": "0x7b6cc00d73af5546ddf382d376cb73c1eb1f11038d7044eb385808ce1b4592f8"
+    },
+    {
+      "name": "maker-472-spread-sharks-plus-1.5-191",
+      "order": {
+        "account": "0x3000000000000000000000000000000000000003",
+        "gameId": "472",
+        "scorer": "0x25aF853CC156722D8df37832C8968C7170e6e48A",
+        "lineTicks": -15,
+        "positionType": 1,
+        "oddsTick": 191,
+        "riskAmount": "20000",
+        "nonce": "16",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "hash": "0xe1a8e5d7b4f9e63ed5b2b79fe503141a8614295b34bca97fc30912b61cd51460"
+    },
+    {
+      "name": "maker-471-moneyline-227",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "471",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 227,
+        "riskAmount": "20000",
+        "nonce": "1",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "hash": "0x02f71a9557376ebce8da701adcf32a4c7b0a2c86f3ed6bc5c10cdc400dee1ea3"
+    },
+    {
+      "name": "maker-470-spread-scorer-227",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x25aF853CC156722D8df37832C8968C7170e6e48A",
+        "lineTicks": 0,
+        "positionType": 0,
+        "oddsTick": 227,
+        "riskAmount": "20000",
+        "nonce": "1",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "hash": "0xc7cd58ad3955772a18ae91e0c8ffc5a848582cb0837c137d3e91863ed2410c84"
+    },
+    {
+      "name": "maker-470-moneyline-line-15-227",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 15,
+        "positionType": 0,
+        "oddsTick": 227,
+        "riskAmount": "20000",
+        "nonce": "1",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "hash": "0x0575d46d1bb900957ed96e87dbe08c1a1bcc37d36b80b43cb0ebf9a3d43f481a"
+    },
+    {
+      "name": "maker-470-moneyline-position-1-227",
+      "order": {
+        "account": "0x1000000000000000000000000000000000000001",
+        "gameId": "470",
+        "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+        "lineTicks": 0,
+        "positionType": 1,
+        "oddsTick": 227,
+        "riskAmount": "20000",
+        "nonce": "1",
+        "expiry": "1796428800",
+        "minFill": "0"
+      },
+      "hash": "0x35f968093cbc733d5ac5c61101f3c0ef642af7b3ccb851e6895eed185efd2db0"
+    }
+  ]
+}

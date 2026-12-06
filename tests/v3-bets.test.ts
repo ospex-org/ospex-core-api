@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { BetAnswer, Block } from '../src/v3/wire.js';
+import { MAX_BODY_BYTES } from '../src/v3/courier.js';
+import type { BetAnswer, Block, CourierWhy, FinalWhy } from '../src/v3/wire.js';
 import { orderRecordBody, refusalBody, type CourierReply } from './helpers/fakeCourier.js';
 import type { CallAnswer, HeaderAnswer } from './helpers/fakeNode.js';
 import { startV3App, type V3App } from './helpers/v3App.js';
@@ -213,5 +214,110 @@ describe('the arguments', () => {
     expect((await app.get(`/v1/bets/${EXAMPLE_BET.hash}?order_hash=${EXAMPLE_BET.hash}`)).status).toBe(400);
     expect(app.node.requests).toEqual([]);
     expect(app.courier.requests).toEqual([]);
+  });
+});
+
+describe("a bet's record that cannot be read is not shown, never unknown and never empty", () => {
+  const failures: [string, CourierReply, CourierWhy][] = [
+    ['a 503 for its database', { status: 503, body: refusalBody('DATABASE_UNREADABLE', 'The database cannot be read.') }, 'courier-database-unreadable'],
+    ['a 429', { status: 429, body: refusalBody('BUSY', 'Too many requests.') }, 'courier-busy'],
+    ['a body that is not JSON', { raw: '{"orderHash":' }, 'courier-malformed'],
+    ['a body over the bound', { bytes: MAX_BODY_BYTES + 1 }, 'courier-too-large'],
+  ];
+  for (const [what, record, why] of failures) {
+    it(`shows the record not shown for ${what}, and still reads the chain's total`, async () => {
+      const answer = await bet(await betApp({ record }));
+      expect(answer.courier).toEqual({ shown: false, why });
+      expect(answer.chain).toMatchObject({ shown: true, value: { filled: '9906', fillState: { shown: false, why: 'no-order-terms' } } });
+      expect(answer.legs).toEqual({ shown: false, why: 'no-record' });
+      expect(answer.afterGame).toEqual({ shown: false, why: 'no-order-terms' });
+    });
+  }
+});
+
+describe('every chain read of a bet, failed two ways, is not shown', () => {
+  const ways = (name: string): [Record<string, string | CallAnswer>, FinalWhy][] => {
+    const failed = exampleBetReads();
+    delete failed[name];
+    return [
+      [failed, 'node-failed'],
+      [exampleBetReads({ [name]: { result: '0x' } }), 'node-answer-malformed'],
+    ];
+  };
+  const notHeader: HeaderAnswer = { raw: { number: 'not a number', hash: F.hash, timestamp: '0x0' } };
+  const headerWays: [HeaderAnswer, FinalWhy][] = [
+    ['fail', 'node-failed'],
+    [notHeader, 'node-answer-malformed'],
+  ];
+
+  it("shows the chain not shown when the filled total's read fails either way", async () => {
+    for (const [reads, why] of ways('matching.s_filledRisk(O2)')) {
+      const answer = await bet(await betApp({ reads }));
+      expect(answer.chain).toEqual({ shown: false, why });
+      expect(answer.afterGame.shown).toBe(true);
+    }
+  });
+
+  it("shows the game after it not shown when the game's status read fails either way", async () => {
+    for (const [reads, why] of ways('games.getGameStatus(470)')) {
+      const answer = await bet(await betApp({ reads }));
+      expect(answer.afterGame).toEqual({ shown: false, why });
+      expect(answer.chain.shown).toBe(true);
+    }
+  });
+
+  it("shows the market and the positions not shown when the market id's read fails either way", async () => {
+    for (const [reads, why] of ways('markets.getMarketId(470,moneyline,0)')) {
+      const answer = await bet(await betApp({ reads }));
+      expect(answer.afterGame).toMatchObject({ shown: true, value: { market: { shown: false, why }, positions: { shown: false, why } } });
+    }
+  });
+
+  it("shows the market not shown when the market's read fails either way", async () => {
+    for (const [reads, why] of ways('markets.getMarket(1)')) {
+      const answer = await bet(await betApp({ reads }));
+      expect(answer.afterGame).toMatchObject({ shown: true, value: { market: { shown: false, why }, positions: { shown: true } } });
+    }
+  });
+
+  for (const name of ['positions.getPosition(1,bettor,0)', 'positions.getPosition(1,bettor,1)']) {
+    it(`shows the positions not shown when ${name} fails either way`, async () => {
+      for (const [reads, why] of ways(name)) {
+        const answer = await bet(await betApp({ reads }));
+        expect(answer.afterGame).toMatchObject({ shown: true, value: { market: { shown: true }, positions: { shown: false, why } } });
+      }
+    });
+  }
+
+  it("shows a scored game's scores not shown when their read fails either way", async () => {
+    for (const [base, why] of ways('games.getGameScores(470)')) {
+      const reads = { ...base, 'games.getGameStatus(470)': 'status.scored' };
+      const answer = await bet(await betApp({ reads }));
+      expect(answer.afterGame).toMatchObject({ shown: true, value: { status: 'scored', scores: { shown: false, why } } });
+    }
+  });
+
+  it('withholds the chain when the final header fails either way', async () => {
+    for (const [finalized, why] of headerWays) {
+      const answer = await bet(await betApp({ finalized }));
+      expect(answer.chain).toEqual({ shown: false, why });
+      expect(answer.afterGame).toEqual({ shown: false, why });
+    }
+  });
+
+  it("withholds the chain when the Cross's final block fails either way", async () => {
+    for (const [header, why] of headerWays) {
+      const answer = await bet(await betApp({ byNumber: { [CF.number]: header } }));
+      expect(answer.chain).toEqual({ shown: false, why });
+      expect(answer.afterGame).toEqual({ shown: false, why });
+    }
+  });
+
+  it("withholds the chain when the final block's height fails either way at the end of the read", async () => {
+    for (const [header, why] of headerWays) {
+      const answer = await bet(await betApp({ byNumber: { [F.number]: header } }));
+      expect(answer.chain).toEqual({ shown: false, why });
+      expect(answer.afterGame).toEqual({ shown: false, why });
+    }
   });
 });

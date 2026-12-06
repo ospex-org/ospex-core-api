@@ -54,7 +54,8 @@ function smallest(first: bigint, ...rest: bigint[]): bigint {
   return rest.reduce((least, value) => (value < least ? value : least), first);
 }
 
-function largest(first: bigint, ...rest: bigint[]): bigint {
+/** The largest of the values given. */
+export function largest(first: bigint, ...rest: bigint[]): bigint {
   return rest.reduce((most, value) => (value > most ? value : most), first);
 }
 
@@ -80,12 +81,19 @@ export function legFor(stake: bigint, quote: QuoteTerms): LegRead {
   return { ok: true, leg: { lots, fill, win: lots * LOT, left } };
 }
 
-/** The most one bet can stake against a quote: whole lots of its payable, times the bettor's stake per lot. Payable is the maker's risk, never the bettor's stake. */
+/**
+ * The payable-derived upper bound on a fill against a quote: whole lots of its payable, times the bettor's stake per lot.
+ * It is not the most a bet can ask to stake, nor a promise that the bound is attainable. Payable is the maker's risk, never
+ * the bettor's stake.
+ */
 export function bettorCapacity(quote: Pick<BookQuote, 'oddsTick' | 'payable'>): bigint {
   return (quote.payable / LOT) * bettorPerLot(quote.oddsTick);
 }
 
-/** The least whole-lot stake a quote takes complete, or null when no stake does. */
+/**
+ * The least whole-lot requested stake that passes the read's leg checks against a quote, or null when none does. It does
+ * not establish that the maker's wallet can pay the fill.
+ */
 export function minStake(quote: QuoteTerms): bigint | null {
   const p = bettorPerLot(quote.oddsTick);
   const remainingLots = quote.remaining / LOT;
@@ -113,15 +121,22 @@ export function largestStake(stake: bigint, quote: QuoteTerms): { stake: bigint;
   return null;
 }
 
+/** A quote on a page of the book, with the time of the block that page was read at. */
+export interface PagedQuote {
+  quote: BookQuote;
+  pageTime: bigint;
+}
+
 /**
  * The first quote, in the book's order, that a fresh taking order of `stake` fills complete alone: not `account`'s own,
- * expiring above `chainTime` plus {@link LANDING_DELAY}, and its leg as {@link legFor} takes it.
+ * expiring above the later of `chainTime` and its own page's time, plus {@link LANDING_DELAY}, and its leg as
+ * {@link legFor} takes it.
  */
-export function chooseQuote(quotes: readonly BookQuote[], stake: bigint, account: string | null, chainTime: bigint): Choice {
+export function chooseQuote(quotes: readonly PagedQuote[], stake: bigint, account: string | null, chainTime: bigint): Choice {
   let firstPassed: PassedOverAt | null = null;
-  for (const quote of quotes) {
+  for (const { quote, pageTime } of quotes) {
     if (account !== null && quote.account.toLowerCase() === account.toLowerCase()) continue;
-    if (quote.expiry <= chainTime + LANDING_DELAY) continue;
+    if (quote.expiry <= largest(chainTime, pageTime) + LANDING_DELAY) continue;
     const read = legFor(stake, quote);
     if (read.ok) {
       const better = firstPassed !== null && firstPassed.quote.oddsTick < quote.oddsTick ? firstPassed : null;

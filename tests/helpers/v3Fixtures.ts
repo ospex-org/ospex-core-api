@@ -23,20 +23,32 @@ interface Vector {
   getOrderHash: string;
 }
 
-const VECTORS: Vector[] = JSON.parse(readFileSync(new URL('../fixtures/v3/orders.json', import.meta.url), 'utf8')).orders;
+interface OfflineVector {
+  name: string;
+  order: OrderFields;
+  hash: string;
+}
 
-/** An order of the fixture by its name: its ten fields and the matching contract's own hash of them. */
+const READ: Vector[] = JSON.parse(readFileSync(new URL('../fixtures/v3/orders.json', import.meta.url), 'utf8')).orders;
+const OFFLINE: OfflineVector[] = JSON.parse(readFileSync(new URL('../fixtures/v3/orders-offline.json', import.meta.url), 'utf8')).orders;
+/** Every order of the fixtures with its hash: the matching contract's own for orders.json, the offline-derived one beside it. */
+const VECTORS: { name: string; order: OrderFields; hash: string }[] = [
+  ...READ.map((v) => ({ name: v.name, order: v.order, hash: v.getOrderHash })),
+  ...OFFLINE,
+];
+
+/** An order of the fixtures by its name: its ten fields and its hash. */
 export function vector(name: string): { order: OrderFields; hash: string } {
   const found = VECTORS.find((v) => v.name === name);
-  if (found === undefined) throw new Error(`no order named ${name} in orders.json`);
-  return { order: { ...found.order }, hash: found.getOrderHash };
+  if (found === undefined) throw new Error(`no order named ${name} in orders.json or orders-offline.json`);
+  return { order: { ...found.order }, hash: found.hash };
 }
 
 const ODDS_SCALE = 100n;
 const CENTS = 100n;
 
 /** The book's decimal price for the bettor on a maker tick, rounded down: the courier's `bettorPrice`. */
-function bettorDecimal(oddsTick: number): string {
+export function bettorDecimal(oddsTick: number): string {
   const p = BigInt(oddsTick) - ODDS_SCALE;
   const cents = (CENTS * BigInt(oddsTick)) / p;
   return `${String(cents / CENTS)}.${String(cents % CENTS).padStart(2, '0')}`;
@@ -82,14 +94,15 @@ export function game470(over: Record<string, string> = {}): Record<string, strin
   };
 }
 
-/** Game 472's reads at a block as a preview makes them. */
-export function game472(): Record<string, string> {
+/** Game 472's reads at a block as a preview makes them, with any of them changed by `over`. */
+export function game472(over: Record<string, string> = {}): Record<string, string> {
   return {
     'games.getGameStatus(472)': 'status.verified',
     'games.getGameStart(472)': 'start.1796428800',
     'games.getGameTerms(472)': 'terms.86400',
     'games.getGameIdentity(472)': 'identity.472',
     'matching.s_takingStakeCapLifted()': 'cap.not-lifted',
+    ...over,
   };
 }
 
@@ -165,6 +178,8 @@ export interface BookFixture {
   sides: BookSideFixture[];
   /** Records served by hash in place of the resting record each quote's order has. */
   records?: Record<string, CourierReply>;
+  /** The block each market page is served at, P unless given. */
+  page?: Block;
   /** Answers a request itself when it returns a reply. */
   override?: (req: CourierRequest, index: number) => CourierReply | undefined;
 }
@@ -199,7 +214,7 @@ export function bookCourier(book: BookFixture): CourierResponder {
   const records = new Map<string, CourierReply>();
   for (const side of book.sides) {
     for (const quote of side.quotes) {
-      const named = VECTORS.find((v) => v.getOrderHash === quote.orderHash);
+      const named = VECTORS.find((v) => v.hash === quote.orderHash);
       if (named !== undefined) {
         records.set(quote.orderHash, { body: orderRecordBody(quote.orderHash, 'rest', 'resting', named.order, quote.recordNumber) });
       }
@@ -223,6 +238,6 @@ export function bookCourier(book: BookFixture): CourierResponder {
     for (const side of ['A', 'B'] as const) {
       if (asked === null || asked === side) sides[side] = sidePageBody(side, quotesOn(key, side).map(quoteBody), 'book');
     }
-    return { body: marketPageBody(book.gameId, market, P, PF, sides) };
+    return { body: marketPageBody(book.gameId, market, book.page ?? P, PF, sides) };
   };
 }

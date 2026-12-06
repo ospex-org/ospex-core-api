@@ -323,9 +323,15 @@ export interface Level {
   priceAmerican: string;
   priceDecimal: string;
   quotes: number;
-  /** The most one bet can stake against this level's largest single quote: whole lots of its payable, times the bettor's per-lot stake. */
+  /**
+   * The payable-derived upper bound on a fill against this level's largest single quote: whole lots of its payable, times
+   * the bettor's per-lot stake. It is not the most a bet can ask to stake, nor a promise that the bound is attainable.
+   */
   bettorCapacity: Amount;
-  /** The least whole-lot stake that quote takes, by its minimum fill and the one-lot minimum of a leg. */
+  /**
+   * The least whole-lot requested stake that passes the read's leg checks for that same quote. It does not establish that
+   * the maker's wallet can pay the fill.
+   */
   minStake: Amount;
 }
 
@@ -338,7 +344,7 @@ export interface MarketSide {
   positionType: 0 | 1;
   /** The courier's count of live quotes on the side it takes, from the game's market list. A count that reached the bound means "at least". */
   quotes: { live: number; boundReached: boolean } & Anchors;
-  /** At most three, best for the bettor first. An empty list, complete, is a side with no quote posted. */
+  /** At most three prices on the page, best for the bettor first. An empty list means no displayed takeable level, not necessarily an empty source book. */
   levels: Shown<Level[], CourierWhy>;
   /** Quotes on the page no stake can take: under one lot of the bettor's stake whatever is asked. */
   untakeable: number;
@@ -440,10 +446,11 @@ export interface Preview {
   win: Amount;
   left: Amount;
   priceNow: Price;
-  /** The tick the bet signs: the worst maker tick it meets. */
+  /** The taking order's signed odds tick. */
   floorOddsTick: number;
   /** The worst price that floor admits; a better one may fill instead. */
   worstPrice: Price;
+  /** This and `acceptedTo` bound a fill: not every amount between them can be filled at every tick. */
   acceptedFrom: Amount;
   acceptedTo: Amount;
   minFill: Amount;
@@ -496,7 +503,7 @@ export interface QuotePrepared {
   preview: Preview;
   better?: PassedOverQuote;
   pagesRead: number;
-  /** False when the pages read ended at their bound: a better quote may stand past them. */
+  /** A quote that fills the stake was found and checked. It does not say that every page was read. */
   complete: boolean;
 }
 

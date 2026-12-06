@@ -1,7 +1,7 @@
 /** How long one v3 read may take, end to end: the same 20 seconds as a tool call. */
 export const OPERATION_DEADLINE_MS = 20_000;
 
-/** One operation's deadline. Its signal aborts when the time is up; nothing new starts after that. */
+/** One operation's deadline. Its signal aborts when the time is up; nothing new starts once the clock reaches it, aborted or not. */
 export interface Deadline {
   readonly signal: AbortSignal;
   remainingMs(): number;
@@ -17,7 +17,7 @@ export function deadlineIn(ms: number = OPERATION_DEADLINE_MS): Deadline & { rel
   return {
     signal: controller.signal,
     remainingMs: () => Math.max(0, endsAt - Date.now()),
-    passed: () => controller.signal.aborted,
+    passed: () => controller.signal.aborted || Date.now() >= endsAt,
     release: () => clearTimeout(timer),
   };
 }

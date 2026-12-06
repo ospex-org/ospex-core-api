@@ -90,11 +90,19 @@ function named<T>(list: readonly T[], code: unknown, from: number): T | null {
   return n === null ? null : (list[n - from] ?? null);
 }
 
-/** The decoded value of a read, or the read's own reason; a value the decoder cannot read is the node's malformed answer. */
+/**
+ * The decoded value of a read, or the read's own reason. A value the decoder cannot read is the node's malformed answer,
+ * and so is one with a field that throws when it is read: a decoded string that is not UTF-8 throws only then.
+ */
 export function decoded<T>(read: CallRead | undefined, decode: (result: Result) => T | null): Decoded<T> {
   if (read === undefined) return { ok: false, why: 'node-answer-malformed' };
   if (!read.ok) return read;
-  const value = decode(read.value);
+  let value: T | null;
+  try {
+    value = decode(read.value);
+  } catch {
+    return { ok: false, why: 'node-answer-malformed' };
+  }
   return value === null ? { ok: false, why: 'node-answer-malformed' } : { ok: true, value };
 }
 

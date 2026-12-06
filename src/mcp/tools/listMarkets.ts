@@ -43,15 +43,21 @@ function referenceText(reference: Reference): string {
   return parts.length === 0 ? 'none held' : parts.join('; ');
 }
 
+/** Whether a side's page was read to the end of the book and held no quote at all. */
+function provenEmpty(side: MarketSide): boolean {
+  return side.levels.shown && side.levels.value.length === 0 && side.untakeable === 0 && side.complete;
+}
+
 function sideText(market: Market, name: SideName, side: MarketSide, teams: Teams): string {
   const label = betLabel(market.market, name, market.lineTicks, teams);
   const count = `${String(side.quotes.live)}${side.quotes.boundReached ? ' or more' : ''} live`;
   if (!side.levels.shown) return `${label}: quotes not shown (${side.levels.why}).`;
   const levels = side.levels.value;
-  const parts =
-    levels.length === 0 && side.complete
-      ? ['no quote posted']
-      : levels.map((level) => `${level.priceAmerican} (${level.priceDecimal}) up to ${usdc(level.bettorCapacity)}, from ${usdc(level.minStake)}`);
+  const parts = provenEmpty(side)
+    ? ['no quote posted']
+    : levels.length === 0 && side.untakeable > 0
+      ? ['no quote a stake can take on the page read']
+      : levels.map((level) => `${level.priceAmerican} (${level.priceDecimal}) fill bound ${usdc(level.bettorCapacity)}, smallest stake by this read ${usdc(level.minStake)}`);
   if (!side.complete) parts.push('more quotes not read');
   if (side.untakeable > 0) parts.push(`${String(side.untakeable)} too small for any stake`);
   return `${label}: ${parts.join('; ')} (${count}).`;
@@ -82,7 +88,11 @@ function gameText(game: Game): string[] {
     return lines;
   }
   const markets = game.markets.value;
-  if (markets.markets.length === 0 && markets.listComplete) lines.push('  No quote posted on any market.');
+  const fullyRead = markets.markets.filter((market) => market.page.shown && Object.values(market.sides).every((side) => side.complete));
+  if (!markets.markets.some((market) => market.page.shown)) lines.push('  No market of the betting set was read.');
+  else if (fullyRead.length > 0 && fullyRead.every((market) => Object.values(market.sides).every(provenEmpty))) {
+    lines.push('  No quote posted on the fully read markets of the betting set.');
+  }
   for (const market of markets.markets) {
     const page = market.page.shown ? `the book at ${blockText(market.page.value.block)}` : `the book not shown (${market.page.why})`;
     lines.push(`  ${heading(market)}, ${page}:`);
@@ -102,7 +112,7 @@ export function marketsText(answer: MarketsAnswer): string[] {
   if (!answer.shown) return [`The games were not shown (${answer.why}).`];
   const listing = answer.value;
   const lines = [
-    `Open games on Ospex, read at ${blockText(listing.block)}. Prices are for the bettor, in American odds with the decimal odds beside them, both rounded toward the bettor's worse price.`,
+    `Open games on Ospex, read at ${blockText(listing.block)}. Prices are for the bettor, in American odds with the decimal odds beside them, both rounded toward the bettor's worse price. At each price, both amounts are for the largest single quote. A later bet may not fill.`,
   ];
   if (listing.games.length === 0) lines.push('No game in the rows read is open to bets in this window.');
   for (const game of listing.games) lines.push(...gameText(game));

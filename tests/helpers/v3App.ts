@@ -83,6 +83,40 @@ export function reference470(): Tables {
   };
 }
 
+/** The made-up game key and teams of the games data's game 472 row, as the games set names them. */
+export const KEY_472 = '19c59cc8-6013-4ace-8a9c-fb918e249949';
+export const ISLANDERS = 'New York Islanders';
+export const SHARKS = 'San Jose Sharks';
+
+/**
+ * Game 472's games-data rows, made up for a test: the home team the favourite by 1.5, and on the spread and the total
+ * each side's odds different from the other's. A spread's line is the home team's, and a total's over is in the away column.
+ */
+export function reference472(): Tables {
+  const stamped: Row = {
+    upstream_last_updated: '2026-12-04T12:10:52+00:00',
+    poll_captured_at: '2026-12-04T12:18:28.001+00:00',
+    changed_at: '2026-12-04T09:00:00.000+00:00',
+  };
+  const odds = (market: string, line: number | null, away: number, home: number): Row => ({
+    network: NETWORK,
+    [GAME_KEY_COLUMN]: KEY_472,
+    market,
+    line,
+    away_odds_american: away,
+    home_odds_american: home,
+    ...stamped,
+  });
+  return {
+    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_472, sport: 'nhl', home_team_id: 'team-islanders', away_team_id: 'team-sharks' }],
+    teams: [
+      { id: 'team-islanders', name: ISLANDERS, abbrev: 'NYI' },
+      { id: 'team-sharks', name: SHARKS, abbrev: 'SJ' },
+    ],
+    current_odds: [odds('moneyline', null, 154, -176), odds('spread', -1.5, -105, -115), odds('total', 6.5, -112, -108)],
+  };
+}
+
 const JSON_RPC_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 
 function toolCallOf(body: unknown): ToolCall {

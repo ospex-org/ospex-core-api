@@ -2,6 +2,7 @@ import { getAddress } from 'ethers';
 import { ADDRESS_PATTERN, BYTES32_PATTERN, LOT, MAX_ODDS_TICK, MIN_ODDS_TICK, ODDS_SCALE } from '../lib/bettingSet.js';
 import { isRecord } from '../lib/guards.js';
 import { logger } from '../lib/logger.js';
+import { bettorPrice as tickPrice } from '../mcp/takeMath.js';
 import type { Deadline } from './deadline.js';
 import type { Block, CourierWhy, Leg, OrderFields, PerLot } from './wire.js';
 
@@ -243,6 +244,8 @@ function quoteOf(raw: unknown, side: BookSide, name: string): BookQuote {
   const bettor = whole(perLot['bettor'], `${name}.perLot.bettor`);
   const maker = whole(perLot['maker'], `${name}.perLot.maker`);
   if (bettor !== oddsTick - ODDS_SCALE || maker !== ODDS_SCALE) throw new Refused('courier-malformed', `${name}.perLot`, perLot);
+  const bettorPrice = text(q['bettorPrice'], `${name}.bettorPrice`);
+  if (bettorPrice !== tickPrice(oddsTick).decimal) throw new Refused('courier-malformed', `${name}.bettorPrice`, bettorPrice);
   const remaining = amount(q['remaining'], `${name}.remaining`);
   const payable = amount(q['payable'], `${name}.payable`);
   if (payable % LOT !== 0n || payable > remaining) throw new Refused('courier-malformed', `${name}.payable`, q['payable']);
@@ -252,7 +255,7 @@ function quoteOf(raw: unknown, side: BookSide, name: string): BookQuote {
     positionType: SIDE_TYPE[side],
     oddsTick,
     perLot: { bettor, maker },
-    bettorPrice: text(q['bettorPrice'], `${name}.bettorPrice`),
+    bettorPrice,
     remaining,
     payable,
     minFill: amount(q['minFill'], `${name}.minFill`),

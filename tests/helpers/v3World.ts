@@ -47,6 +47,14 @@ export function encoded(name: string): string {
   return result.output;
 }
 
+/** `name`'s answer with the last byte of `text`, which it holds once, made a byte that is not UTF-8. */
+export function invalidUtf8(name: string, text: string): CallAnswer {
+  const good = Buffer.from(text, 'utf8').toString('hex');
+  const output = encoded(name);
+  if (output.split(good).length !== 2) throw new Error(`${name} does not hold ${text} once`);
+  return { result: output.replace(good, `${good.slice(0, -2)}ff`) };
+}
+
 /** The contract a call's name starts with: `games.`, `matching.`, `markets.` or `positions.`. */
 export function contractOf(name: string): string {
   const role = name.slice(0, name.indexOf('.'));

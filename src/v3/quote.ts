@@ -1,5 +1,5 @@
 import { fitsOrderTypes, LOT, orderHash, SCORERS, TAKING_STAKE_CAP } from '../lib/bettingSet.js';
-import { chooseQuote, LANDING_DELAY, largestStake, type Choice } from '../mcp/book.js';
+import { chooseQuote, LANDING_DELAY, largest, largestStake, type Choice } from '../mcp/book.js';
 import { bettorPrice, floorOddsTick, worstMakerTick } from '../mcp/takeMath.js';
 import { cleanName, formatLine, marketLineTicks, positionOfSide, resolveSide, teamsOf } from '../mcp/words.js';
 import type { BookQuote, BookSide, CourierOrder } from './courier.js';
@@ -148,7 +148,7 @@ export async function readQuote(request: QuoteRequest, reads: V3Reads): Promise<
     if (served === undefined) return refused({ code: 'NOT_SHOWN', what: 'book', why: 'courier-malformed' }, at, game);
     for (const quote of served.quotes) seen.push({ quote, page: { block: read.value.block, final: read.value.final } });
     choice = chooseQuote(
-      seen.map((s) => s.quote),
+      seen.map((s) => ({ quote: s.quote, pageTime: BigInt(s.page.block.time) })),
       stake,
       request.account,
       chainTime,
@@ -220,7 +220,7 @@ export async function readQuote(request: QuoteRequest, reads: V3Reads): Promise<
       priceNow: bettorPrice(quote.oddsTick),
       floorOddsTick: floor,
       worstPrice: bettorPrice(worstMakerTick(floor)),
-      acceptedFrom: (stake - LOT + 1n).toString(),
+      acceptedFrom: largest(LOT, stake - LOT + 1n).toString(),
       acceptedTo: stake.toString(),
       minFill: stake.toString(),
     },

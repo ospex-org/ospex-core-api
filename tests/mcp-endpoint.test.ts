@@ -704,7 +704,7 @@ describe('/mcp: calling tools', () => {
     const text = textOf(result);
     expect(text).toContain('Open games on Ospex, read at block 98454007');
     expect(text).toContain(`Game 470 ("nba"): away "${SIXERS}" at home "${HAWKS}".`);
-    expect(text).toContain(`"${SIXERS}" (away) to win: -127 (1.78) up to 0.0254 USDC, from 0.0002 USDC (1 live).`);
+    expect(text).toContain(`"${SIXERS}" (away) to win: -127 (1.78) fill bound 0.0254 USDC, smallest stake by this read 0.0002 USDC (1 live).`);
     expect(marketListsRead(running)).toEqual(['470', '472', '473']);
   });
 

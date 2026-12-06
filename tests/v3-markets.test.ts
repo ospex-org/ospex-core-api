@@ -3,13 +3,13 @@ import { AbiCoder } from 'ethers';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BETTING_SET } from '../src/lib/bettingSet.js';
 import { GAME_KEY_COLUMN } from '../src/v1/utils/gameByKey.js';
-import type { MarketsAnswer, MarketsListing } from '../src/v3/wire.js';
-import { refusalBody, sidePageBody, type CourierReply } from './helpers/fakeCourier.js';
+import type { Game, MarketsAnswer, MarketsListing } from '../src/v3/wire.js';
+import { refusalBody, sidePageBody, type CourierReply, type QuoteFixture } from './helpers/fakeCourier.js';
 import { callKey, type CallAnswer } from './helpers/fakeNode.js';
-import { HAWKS, KEY_470, reference470, SIXERS, startV3App, type V3App } from './helpers/v3App.js';
+import { HAWKS, ISLANDERS, KEY_470, reference470, reference472, SHARKS, SIXERS, startV3App, type V3App } from './helpers/v3App.js';
 import { booksCourier, nodeAt, quoteOf, type BookFixture } from './helpers/v3Fixtures.js';
 import type { Tables } from './helpers/mcpBook.js';
-import { calldata, contractOf, H } from './helpers/v3World.js';
+import { calldata, contractOf, H, invalidUtf8 } from './helpers/v3World.js';
 
 const EXAMPLE: { request: string; answer: MarketsAnswer } = JSON.parse(
   readFileSync(new URL('./fixtures/v3/markets-470.json', import.meta.url), 'utf8'),
@@ -90,7 +90,7 @@ describe('GET /v1/markets and list_markets: the example', () => {
     const said = await app.tool('list_markets', { sport: 'nba' });
     expect(said.isError).toBe(false);
     expect(said.text).toContain(`Game 470 ("nba"): away "${SIXERS}" at home "${HAWKS}".`);
-    expect(said.text).toContain(`"${SIXERS}" (away) to win: -127 (1.78) up to 0.0254 USDC, from 0.0002 USDC (1 live).`);
+    expect(said.text).toContain(`"${SIXERS}" (away) to win: -127 (1.78) fill bound 0.0254 USDC, smallest stake by this read 0.0002 USDC (1 live).`);
     expect(said.text).toContain(`"${HAWKS}" (home) to win: no quote posted (0 live).`);
     expect(said.text).toContain('Not listed: 2 of another sport.');
   });
@@ -304,8 +304,8 @@ describe('the sides follow the chain, and a side shows what a bettor can stake, 
     ]);
     const said = await app.tool('list_markets', {});
     expect(said.text).toContain(`Spread, home +1.5, the book at block 98454010`);
-    expect(said.text).toContain(`"${HAWKS}" (home) +1.5: +109 (2.09) up to 0.0455 USDC`);
-    expect(said.text).toContain('Under 6.5: -110 (1.90) up to 0.033 USDC');
+    expect(said.text).toContain(`"${HAWKS}" (home) +1.5: +109 (2.09) fill bound 0.0455 USDC`);
+    expect(said.text).toContain('Under 6.5: -110 (1.90) fill bound 0.033 USDC');
     expect(said.text).toContain('"San Jose Sharks" (away) +1.5: no quote posted (0 live).');
     expect(said.text).toContain('spread home 1.5 at -110, away at -110');
   });
@@ -389,3 +389,208 @@ describe('the arguments and the setting', () => {
   });
 });
 
+const OUTSIDE = { scorer: '0x7777777777777777777777777777777777777777', lineTicks: 0 };
+const HEADER =
+  "Open games on Ospex, read at block 98454007 (Fri Dec 4, 7:15:00 am ET). Prices are for the bettor, in American odds with the decimal odds beside them, both rounded toward the bettor's worse price. At each price, both amounts are for the largest single quote. A later bet may not fill.";
+const GAME_470 = 'Game 470 ("nba"): away "Philadelphia 76ers" at home "Atlanta Hawks". Starts Fri Dec 4, 7:00 pm ET; bets close Sat Dec 5, 7:00 pm ET.';
+const REFERENCE_470 =
+  '  Reference odds, from outside Ospex and not quotes on it: moneyline away -122, home +102; spread home 1.5 at -110, away at -110; total 227, over -110, under -110.';
+const MONEYLINE_PAGE = '  Moneyline, the book at block 98454010 (Fri Dec 4, 7:15:06 am ET):';
+const NOT_LISTED_NBA = 'Not listed: 2 of another sport.';
+const REFERENCE_472 =
+  '  Reference odds, from outside Ospex and not quotes on it: moneyline away +154, home -176; spread home -1.5 at -115, away at -105; total 6.5, over -112, under -108.';
+const SPREAD_472_SAID = [
+  '  Spread, home -1.5, the book at block 98454010 (Fri Dec 4, 7:15:06 am ET):',
+  `    "${SHARKS}" (away) +1.5: -125 (1.80) fill bound 0.025 USDC, smallest stake by this read 0.0002 USDC (1 live).`,
+  `    "${ISLANDERS}" (home) -1.5: +109 (2.09) fill bound 0.0182 USDC, smallest stake by this read 0.0002 USDC (1 live).`,
+].join('\n');
+
+/** The one game listed for nba at H, 470, with its book `book` and its reference rows. */
+async function only470(book: Omit<BookFixture, 'gameId'>): Promise<{ game: Game | undefined; text: string }> {
+  const app = await start({ node: listNode('open.three'), courier: booksCourier({ gameId: '470', ...book }), reference: reference470() });
+  const game = (await listing(app)).games[0];
+  return { game, text: (await app.tool('list_markets', { sport: 'nba' })).text };
+}
+
+describe("a chain answer whose field cannot be read is the game's identity not shown, and the rest is kept", () => {
+  const cases: [string, string][] = [
+    ['a team name', HAWKS],
+    ["a hint's id", KEY_470],
+  ];
+  for (const [what, text] of cases) {
+    it(`lists game 470 with its identity not shown when it holds ${what} that is not UTF-8, the other games whole; and the unchanged one shown`, async () => {
+      const more = { 'games.getGameIdentity(470)': invalidUtf8('identity.470', text), 'games.getGameIdentity(472)': 'identity.472', 'games.getGameIdentity(473)': 'identity.473' };
+      const app = await start({ node: listNode('open.three', more), courier: booksCourier(book470) });
+      const answer = await app.get('/v1/markets?window_hours=48');
+      expect(answer.status).toBe(200);
+      const body = answer.body as MarketsAnswer;
+      if (!body.shown) throw new Error(`not shown: ${body.why}`);
+      const games = body.value.games;
+      expect(games.map((g) => g.gameId)).toEqual(['470', '472', '473']);
+      expect(games[0]).toMatchObject({ identity: { shown: false, why: 'node-answer-malformed' }, markets: { shown: true } });
+      expect(games[1]?.identity).toMatchObject({ shown: true, value: { home: 'New York Islanders', away: 'San Jose Sharks' } });
+      expect(games[2]?.identity).toMatchObject({ shown: true, value: { home: 'St. Louis Blues', away: 'Chicago Blackhawks' } });
+      const unchanged = await start({ node: listNode('open.three', { 'games.getGameIdentity(472)': 'identity.472', 'games.getGameIdentity(473)': 'identity.473' }), courier: booksCourier(book470) });
+      expect((await listing(unchanged, 'window_hours=48')).games[0]?.identity).toMatchObject({ shown: true, value: { home: HAWKS, away: SIXERS } });
+    });
+  }
+});
+
+describe('the fill bound and the smallest stake by this read, said apart', () => {
+  it('says tick 227 with 100 remaining and a minimum of 100 as a fill bound of 0.000127 USDC and a smallest stake of 0.0002 USDC', async () => {
+    const { game, text } = await only470({ sides: [{ market: ML, side: 'A', quotes: [quoteOf('maker-470-moneyline-hawks-227-minfill-100')] }] });
+    expect(game?.markets).toMatchObject({ shown: true, value: { markets: [{ sides: { away: { levels: { shown: true, value: [{ makerOddsTick: 227, bettorCapacity: '127', minStake: '200' }] } } } }] } });
+    expect(text.split('\n')[0]).toBe(HEADER);
+    expect(text).toContain('"Philadelphia 76ers" (away) to win: -127 (1.78) fill bound 0.000127 USDC, smallest stake by this read 0.0002 USDC (1 live).');
+  });
+});
+
+describe('no quote is said to be posted unless the page read to its end held none', () => {
+  it('says a live quote too small for any stake is not a quote a stake can take, not that none is posted', async () => {
+    const { game, text } = await only470({ sides: [{ market: ML, side: 'A', quotes: [quoteOf('maker-470-moneyline-hawks-150', { remaining: '100', payable: '100' })] }] });
+    expect(game?.markets).toMatchObject({
+      shown: true,
+      value: { markets: [{ sides: { away: { quotes: { live: 1 }, levels: { shown: true, value: [] }, untakeable: 1, complete: true } } }] },
+    });
+    expect(text).toBe(
+      [
+        HEADER,
+        GAME_470,
+        REFERENCE_470,
+        MONEYLINE_PAGE,
+        '    "Philadelphia 76ers" (away) to win: no quote a stake can take on the page read; 1 too small for any stake (1 live).',
+        '    "Atlanta Hawks" (home) to win: no quote posted (0 live).',
+        NOT_LISTED_NBA,
+      ].join('\n'),
+    );
+  });
+
+  it('says no market of the betting set was read when the only market is under an outside contract', async () => {
+    const { game, text } = await only470({ sides: [{ market: OUTSIDE, side: 'A', quotes: [] }] });
+    expect(game?.markets).toMatchObject({ shown: true, value: { markets: [], marketsNotRead: 0, listComplete: true, otherScorers: [OUTSIDE] } });
+    expect(text).toBe(
+      [HEADER, GAME_470, REFERENCE_470, '  No market of the betting set was read.', '  1 markets under a contract outside the betting set, not read.', NOT_LISTED_NBA].join('\n'),
+    );
+  });
+
+  it('says no quote is posted on the fully read markets only, beside a market under an outside contract', async () => {
+    const { game, text } = await only470({ sides: [{ market: ML, side: 'A', quotes: [] }, { market: OUTSIDE, side: 'A', quotes: [] }] });
+    expect(game?.markets).toMatchObject({
+      shown: true,
+      value: { markets: [{ market: 'moneyline', sides: { away: { levels: { shown: true, value: [] }, untakeable: 0, complete: true } } }], otherScorers: [OUTSIDE] },
+    });
+    expect(text).toBe(
+      [
+        HEADER,
+        GAME_470,
+        REFERENCE_470,
+        '  No quote posted on the fully read markets of the betting set.',
+        MONEYLINE_PAGE,
+        '    "Philadelphia 76ers" (away) to win: no quote posted (0 live).',
+        '    "Atlanta Hawks" (home) to win: no quote posted (0 live).',
+        '  1 markets under a contract outside the betting set, not read.',
+        NOT_LISTED_NBA,
+      ].join('\n'),
+    );
+  });
+});
+
+describe("a home favourite's spread, its reference odds different by side, and its two sides' different quotes", () => {
+  it("lists game 472's spread with the Islanders -1.5 at home, each side's own quote, and the reference odds by side", async () => {
+    const book: BookFixture = {
+      gameId: '472',
+      sides: [
+        { market: SPREAD_472, side: 'A', quotes: [quoteOf('maker-472-spread-islanders-minus-1.5-225')] },
+        { market: SPREAD_472, side: 'B', quotes: [quoteOf('maker-472-spread-sharks-plus-1.5-191')] },
+      ],
+    };
+    const more = { 'games.getGameIdentity(472)': 'identity.472', 'games.getGameIdentity(473)': 'identity.473' };
+    const app = await start({ node: listNode('open.three', more), courier: booksCourier(book470, book), reference: reference472() });
+    const game = (await listing(app, 'window_hours=48')).games.find((g) => g.gameId === '472');
+    expect(game?.reference).toMatchObject({
+      shown: true,
+      value: {
+        spread: { homeLine: -1.5, awayLine: 1.5, homeOddsAmerican: -115, awayOddsAmerican: -105 },
+        total: { line: 6.5, overOddsAmerican: -112, underOddsAmerican: -108 },
+      },
+    });
+    expect(game?.markets).toMatchObject({
+      shown: true,
+      value: {
+        markets: [
+          {
+            market: 'spread',
+            lineTicks: -15,
+            sides: {
+              home: { positionType: 0, levels: { shown: true, value: [{ makerOddsTick: 191, priceAmerican: '+109', bettorCapacity: '18200', minStake: '200' }] } },
+              away: { positionType: 1, levels: { shown: true, value: [{ makerOddsTick: 225, priceAmerican: '-125', bettorCapacity: '25000', minStake: '200' }] } },
+            },
+          },
+        ],
+      },
+    });
+    const text = (await app.tool('list_markets', {})).text;
+    expect(text).toContain(REFERENCE_472);
+    expect(text).toContain(SPREAD_472_SAID);
+  });
+});
+
+/** A made-up quote at tick 166 with `risk` remaining and payable, under a made-up hash: the listing reads no record. */
+function at166(orderHash: string, risk: string, recordNumber: number): QuoteFixture {
+  return { ...quoteOf('maker-470-moneyline-hawks-166'), orderHash, remaining: risk, payable: risk, recordNumber };
+}
+
+describe('a level is its largest single quote, never a sum', () => {
+  const SMALL = `0x${'a1'.repeat(32)}`;
+  const MIDDLE = `0x${'a3'.repeat(32)}`;
+
+  it('shows the three best of four takeable prices, the largest single quote of three at one tick, and the untakeable count', async () => {
+    const quotes = [
+      quoteOf('maker-470-moneyline-hawks-150', { remaining: '100', payable: '100', recordNumber: 6 }),
+      at166(SMALL, '1000', 7),
+      quoteOf('maker-470-moneyline-hawks-166', { minFill: '1000', recordNumber: 8 }),
+      at166(MIDDLE, '5000', 9),
+      quoteOf('maker-470-moneyline-hawks-200-minfill-1000'),
+      quoteOf('maker-470-moneyline-hawks-227'),
+      quoteOf('maker-470-moneyline-hawks-250'),
+    ];
+    const { game, text } = await only470({ sides: [{ market: ML, side: 'A', quotes }] });
+    expect(game?.markets).toMatchObject({
+      shown: true,
+      value: {
+        markets: [
+          {
+            sides: {
+              away: {
+                quotes: { live: 7 },
+                levels: {
+                  shown: true,
+                  value: [
+                    { makerOddsTick: 166, quotes: 3, bettorCapacity: '9966', minStake: '700', priceAmerican: '+151', priceDecimal: '2.51' },
+                    { makerOddsTick: 200, quotes: 1, bettorCapacity: '20000', minStake: '1000', priceAmerican: '+100', priceDecimal: '2.00' },
+                    { makerOddsTick: 227, quotes: 1, bettorCapacity: '25400', minStake: '200', priceAmerican: '-127', priceDecimal: '1.78' },
+                  ],
+                },
+                untakeable: 1,
+                complete: true,
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(text).toContain(
+      '"Philadelphia 76ers" (away) to win: +151 (2.51) fill bound 0.009966 USDC, smallest stake by this read 0.0007 USDC; +100 (2.00) fill bound 0.02 USDC, smallest stake by this read 0.001 USDC; -127 (1.78) fill bound 0.0254 USDC, smallest stake by this read 0.0002 USDC; 1 too small for any stake (7 live).',
+    );
+  });
+});
+
+describe("an open list whose field cannot be read is the open list's malformed answer", () => {
+  it('answers 200 with the listing not shown when a league of the open list is not UTF-8, and shows the unchanged list', async () => {
+    const app = await start({ node: listNode('open.three', { 'games.getOpenGames(0,70)': invalidUtf8('open.three', 'nba') }), courier: booksCourier(book470) });
+    const answer = await app.get('/v1/markets?window_hours=48');
+    expect(answer).toEqual({ status: 200, body: { shown: false, why: 'node-answer-malformed' } });
+    const unchanged = await start({ node: listNode('open.three'), courier: booksCourier(book470) });
+    expect((await listing(unchanged)).games.map((g) => g.gameId)).toEqual(['470']);
+  });
+});
