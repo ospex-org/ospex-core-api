@@ -31,7 +31,7 @@ import {
   parseUsdc,
   planTake,
   simulateMatch,
-  takerOddsTick,
+  takerOddsTickV2,
 } from '../src/mcp/takeMath.js';
 
 interface VectorFile {
@@ -93,7 +93,7 @@ describe('vectors from the SDK preview builder', () => {
       compared += 1;
       if (outcome.fillMakerRisk.toString() !== row[4]) disagreements.push(`fill: ${row.join(',')}`);
       if (outcome.takerRisk.toString() !== row[5]) disagreements.push(`takerRisk: ${row.join(',')}`);
-      if (takerOddsTick(Number(row[0])) !== row[6]) disagreements.push(`takerTick: ${row.join(',')}`);
+      if (takerOddsTickV2(Number(row[0])) !== row[6]) disagreements.push(`takerTick: ${row.join(',')}`);
       if (outcome.fillMakerRisk < remaining !== (row[7] === 1)) disagreements.push(`partial: ${row.join(',')}`);
     }
     expect(compared).toBe(178);
@@ -256,27 +256,27 @@ describe('the range of a take on one quote', () => {
   });
 });
 
-describe('takerOddsTick', () => {
+describe('takerOddsTickV2', () => {
   it('is the complement of the posted price, rounded half up', () => {
-    expect(takerOddsTick(205)).toBe(195);
-    expect(takerOddsTick(180)).toBe(225);
-    expect(takerOddsTick(191)).toBe(210);
-    expect(takerOddsTick(250)).toBe(167);
-    expect(takerOddsTick(200)).toBe(200);
+    expect(takerOddsTickV2(205)).toBe(195);
+    expect(takerOddsTickV2(180)).toBe(225);
+    expect(takerOddsTickV2(191)).toBe(210);
+    expect(takerOddsTickV2(250)).toBe(167);
+    expect(takerOddsTickV2(200)).toBe(200);
     // 260 inverts to exactly 162.5.
-    expect(takerOddsTick(260)).toBe(163);
-    expect(takerOddsTick(MIN_ODDS_TICK)).toBe(10_100);
-    expect(takerOddsTick(MAX_ODDS_TICK)).toBe(101);
+    expect(takerOddsTickV2(260)).toBe(163);
+    expect(takerOddsTickV2(MIN_ODDS_TICK)).toBe(10_100);
+    expect(takerOddsTickV2(MAX_ODDS_TICK)).toBe(101);
   });
 
   it('a lower posted price is a better price for the taker', () => {
-    expect(takerOddsTick(180)).toBeGreaterThan(takerOddsTick(205));
-    expect(takerOddsTick(205)).toBeGreaterThan(takerOddsTick(250));
+    expect(takerOddsTickV2(180)).toBeGreaterThan(takerOddsTickV2(205));
+    expect(takerOddsTickV2(205)).toBeGreaterThan(takerOddsTickV2(250));
   });
 
   it('throws on a price the protocol does not allow', () => {
-    expect(() => takerOddsTick(100)).toThrow(RangeError);
-    expect(() => takerOddsTick(10_101)).toThrow(RangeError);
+    expect(() => takerOddsTickV2(100)).toThrow(RangeError);
+    expect(() => takerOddsTickV2(10_101)).toThrow(RangeError);
   });
 });
 

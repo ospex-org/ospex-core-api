@@ -194,10 +194,8 @@ export interface Config {
    */
   benchmarkStatsMaxAgeSeconds: number;
   /**
-   * Origin the connector's take links point at (`MCP_TAKE_LINK_BASE_URL`).
-   * Default `https://ospex.org`. `prepare_order` answers with
-   * `<origin>/take/<commitmentHash>?risk=<usdc>`, and the page there is what
-   * builds the transaction; this service never does.
+   * Origin a take link may point at (`MCP_TAKE_LINK_BASE_URL`). Default
+   * `https://ospex.org`. No route or tool of this service builds one.
    *
    * An origin only: scheme and host, no path and no trailing slash. `https`,
    * or `http` for a loopback host so a page under development can be linked
@@ -205,6 +203,12 @@ export interface Config {
    * open with their wallet, so a typo here must not start.
    */
   mcpTakeLinkBaseUrl: string;
+  /**
+   * The courier's address (`COURIER_URL`): an https origin, never logged. The v3 tools and routes read the book and the
+   * orders' records there; without it they answer that they are not configured. A value that is not an https origin is
+   * refused, named but not logged, and the service starts without it.
+   */
+  courierUrl?: string;
   herokuBuildCommit?: string;
   herokuSlugCommit?: string;
   herokuReleaseVersion?: string;
@@ -313,15 +317,10 @@ const HTTPS_ORIGIN = /^https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i;
 const LOOPBACK_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i;
 
 /**
- * True for an origin a take link may be built on: scheme and host, an optional
- * port, and nothing after it. No path, query, fragment, credentials or
- * trailing slash, so appending `/take/...` cannot land anywhere unexpected.
+ * True when a URL's host parses and every label of it has a character in it and neither starts nor ends with a hyphen.
+ * The origin patterns fix the shape; the URL parser settles what they cannot, such as a port past 65535.
  */
-export function isTakeLinkOrigin(value: string): boolean {
-  if (!HTTPS_ORIGIN.test(value) && !LOOPBACK_ORIGIN.test(value)) return false;
-  // The pattern fixes the shape; the URL parser settles what it cannot, such
-  // as a port past 65535. Every label of the host has a character in it and
-  // neither starts nor ends with a hyphen.
+function isWellFormedHost(value: string): boolean {
   let url: URL;
   try {
     url = new URL(value);
@@ -329,6 +328,21 @@ export function isTakeLinkOrigin(value: string): boolean {
     return false;
   }
   return url.hostname.split('.').every((label) => label !== '' && !label.startsWith('-') && !label.endsWith('-'));
+}
+
+/**
+ * True for an origin a take link may be built on: scheme and host, an optional
+ * port, and nothing after it. No path, query, fragment, credentials or
+ * trailing slash, so appending `/take/...` cannot land anywhere unexpected.
+ */
+export function isTakeLinkOrigin(value: string): boolean {
+  if (!HTTPS_ORIGIN.test(value) && !LOOPBACK_ORIGIN.test(value)) return false;
+  return isWellFormedHost(value);
+}
+
+/** True for an address the courier may be read at: an https origin with no path, query, credentials or trailing slash. */
+export function isCourierOrigin(value: string): boolean {
+  return HTTPS_ORIGIN.test(value) && isWellFormedHost(value);
 }
 
 let cached: Config | undefined;
@@ -539,6 +553,12 @@ export function loadConfig(): Config {
     process.exit(1);
   }
 
+  let courierUrl = optionalEnv('COURIER_URL');
+  if (courierUrl !== undefined && !isCourierOrigin(courierUrl)) {
+    logger.error({ var: 'COURIER_URL' }, 'COURIER_URL must be an https origin with no path; the v3 tools start not configured');
+    courierUrl = undefined;
+  }
+
   cached = {
     port,
     nodeEnv,
@@ -557,6 +577,7 @@ export function loadConfig(): Config {
     ...(supabaseAnonKey !== undefined ? { supabaseAnonKey } : {}),
     ...(benchmarkPublicMinSlateDate !== undefined ? { benchmarkPublicMinSlateDate } : {}),
     ...(alchemyRpcUrl !== undefined ? { alchemyRpcUrl } : {}),
+    ...(courierUrl !== undefined ? { courierUrl } : {}),
     ...(matchingModuleAddress !== undefined ? { matchingModuleAddress } : {}),
     ...(positionModuleAddress !== undefined ? { positionModuleAddress } : {}),
     ...(speculationModuleAddress !== undefined ? { speculationModuleAddress } : {}),

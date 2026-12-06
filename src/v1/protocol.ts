@@ -21,6 +21,7 @@
  */
 
 import type { Request, Response } from 'express';
+import { BETTING_SET, BETTING_SET_ENTRY, CHAIN_ID, SIGNPOST, USDC } from '../lib/bettingSet.js';
 import { loadConfig } from '../lib/env.js';
 
 /** Public source repository the deployed commit resolves to. */
@@ -42,6 +43,14 @@ interface ProtocolInfoResponse {
   contracts: {
     matchingModule: string | null;
     scorers: { moneyline: string; spread: string; total: string } | null;
+  };
+  /** The v3 betting set, as entry 2 of the signpost on Polygon records it: its eight contracts and its coin. */
+  bettingSet: {
+    chainId: typeof CHAIN_ID;
+    signpost: string;
+    entry: typeof BETTING_SET_ENTRY;
+    contracts: typeof BETTING_SET;
+    coin: string;
   };
   supportedSports: string[];
   fees: { platformFeePct: number; description: string };
@@ -70,6 +79,7 @@ export function getProtocolInfoHandler(_req: Request, res: Response): void {
       matchingModule: config.matchingModuleAddress ?? null,
       scorers: config.scorers ?? null,
     },
+    bettingSet: { chainId: CHAIN_ID, signpost: SIGNPOST, entry: BETTING_SET_ENTRY, contracts: BETTING_SET, coin: USDC },
     supportedSports: SUPPORTED_SPORTS,
     fees: {
       platformFeePct: 0,

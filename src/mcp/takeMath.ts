@@ -29,6 +29,9 @@
  */
 
 /** `MatchingModule.ODDS_SCALE`. Also the lot size of a maker's risk. */
+import { ODDS_SCALE as V3_ODDS_SCALE } from '../lib/bettingSet.js';
+import type { Price } from '../v3/wire.js';
+
 export const ODDS_SCALE = 100n;
 /** `MatchingModule.MIN_ODDS` — decimal 1.01. */
 export const MIN_ODDS_TICK = 101;
@@ -119,7 +122,7 @@ export function minTakerRisk(oddsTick: number): bigint {
  * DISPLAY value: the amounts come from {@link simulateMatch}, which never
  * uses it, so its rounding cannot move money.
  */
-export function takerOddsTick(oddsTick: number): number {
+export function takerOddsTickV2(oddsTick: number): number {
   if (!isValidOddsTick(oddsTick)) {
     throw new RangeError(`oddsTick ${String(oddsTick)} is outside ${String(MIN_ODDS_TICK)}..${String(MAX_ODDS_TICK)}`);
   }
@@ -173,7 +176,7 @@ export function planTake(args: {
     takerRisk: moved.takerRisk,
     takerProfit: moved.fillMakerRisk,
     reduced,
-    takerOddsTick: takerOddsTick(oddsTick),
+    takerOddsTick: takerOddsTickV2(oddsTick),
   });
 
   const asked = simulateMatch({ oddsTick, remainingMakerRisk, takerDesiredRisk: requestedTakerRisk });
@@ -259,6 +262,11 @@ export function formatUsdcShort(baseUnits: bigint): string {
   return trimmed.endsWith('.') ? trimmed.slice(0, -1) : trimmed;
 }
 
+/** Base units given as decimal text, as the shortest USDC amount that loses nothing, e.g. `5.25 USDC`. */
+export function usdc(units: string): string {
+  return `${formatUsdcShort(BigInt(units))} USDC`;
+}
+
 /** Base units rounded half up to cents, e.g. `9.52`. For reading, not for arithmetic. */
 export function formatUsdcCents(baseUnits: bigint): string {
   const negative = baseUnits < 0n;
@@ -291,4 +299,37 @@ export function formatOddsTick(oddsTick: number): string {
   const whole = Math.trunc(oddsTick / 100);
   const fraction = (oddsTick % 100).toString().padStart(2, '0');
   return `${String(whole)}.${fraction}`;
+}
+
+const V3_SCALE = BigInt(V3_ODDS_SCALE);
+const DECIMAL_PLACES = 2;
+const CENTS = 10n ** BigInt(DECIMAL_PLACES);
+
+/** The matching contract's bound on two prices: a bettor's tick meets a maker's when (maker tick - 100) × (bettor tick - 100) is at most this. */
+export const PRICE_PRODUCT = V3_SCALE * V3_SCALE;
+
+/** The bettor's stake for each lot at a v3 maker's tick: the tick less 100, against the maker's 100. */
+export function bettorPerLot(makerOddsTick: number): bigint {
+  return BigInt(makerOddsTick) - V3_SCALE;
+}
+
+/**
+ * The bettor's price at a v3 maker's tick, for p the bettor's stake per lot, both forms rounded toward the bettor's worse:
+ * American +⌊10000 ÷ p⌋ when p is at most 100 and -p above it, and decimal ⌊100 × (p + 100) ÷ p⌋ ÷ 100.
+ */
+export function bettorPrice(makerOddsTick: number): Price {
+  const p = bettorPerLot(makerOddsTick);
+  const american = p <= V3_SCALE ? `+${(PRICE_PRODUCT / p).toString()}` : `-${p.toString()}`;
+  const cents = (CENTS * (p + V3_SCALE)) / p;
+  return { american, decimal: `${(cents / CENTS).toString()}.${(cents % CENTS).toString().padStart(DECIMAL_PLACES, '0')}` };
+}
+
+/** The tick a v3 bet signs to take a maker's tick: the worst bettor tick the contract lets meet it, 100 + ⌊10000 ÷ p⌋. */
+export function floorOddsTick(makerOddsTick: number): number {
+  return Number(V3_SCALE + PRICE_PRODUCT / bettorPerLot(makerOddsTick));
+}
+
+/** The worst maker tick a v3 bet's signed tick meets: 100 + ⌊10000 ÷ (signed tick - 100)⌋. A better one may fill instead. */
+export function worstMakerTick(signedOddsTick: number): number {
+  return Number(V3_SCALE + PRICE_PRODUCT / (BigInt(signedOddsTick) - V3_SCALE));
 }

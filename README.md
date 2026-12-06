@@ -2,14 +2,15 @@
 
 Public REST read API, signed-write relay, and SSE push layer for the Ospex protocol — a zero-vig peer-to-peer sports prediction protocol on Polygon. Reads on-chain state mirrored into Supabase by the protocol indexer and exposes it as a versioned API at `/v1/*`, and to AI assistants as a read-only connector at `/mcp`.
 
-**Where the trust sits.** Settlement, custody, matching validity, cancellation, and nonce floors are all enforced on-chain by the protocol's verified contracts. This service holds no signing key, submits no transactions, and holds no user funds — it cannot forge or alter an on-chain fill. What it *can* do is decide what the public orderbook shows and which signed commitments it relays onward, and it serves reads from a database mirror of chain state rather than from the chain directly. So this repo is the code you read to check that it doesn't play games with any of that. See "Hidden-row redaction" and [`docs/CANCEL_FLOW.md`](./docs/CANCEL_FLOW.md) for where it matters most.
+**Where the trust sits.** Settlement, custody, matching validity, cancellation, and nonce floors are all enforced on-chain by the protocol's verified contracts. This service holds no signing key, submits no transactions, and holds no user funds — it cannot forge or alter an on-chain fill. What it *can* do is decide what the public orderbook shows and which signed commitments it relays onward, and most of its reads come from a database mirror of chain state rather than from the chain directly. The v3 reads and `/mcp` read the chain itself, at a block named by its hash. So this repo is the code you read to check that it doesn't play games with any of that. See "Hidden-row redaction" and [`docs/CANCEL_FLOW.md`](./docs/CANCEL_FLOW.md) for where it matters most.
 
 ## Status
 
 Live on Polygon mainnet. The API surface today:
 
 - `/healthz` (liveness), `/readyz` (readiness)
-- **Connector:** `POST /mcp` — the order book as three read-only tools for AI assistants (`list_markets`, `prepare_order`, `get_order_status`), over the Model Context Protocol. No sign-in, no stored state, nothing placed. See "MCP endpoint" below.
+- **Connector:** `POST /mcp` — the v3 order book as three read-only tools for AI assistants (`list_markets`, `prepare_order`, `get_order_status`), over the Model Context Protocol. No sign-in, no stored state, nothing placed. See "MCP endpoint" below.
+- `GET /v1/markets`, `GET /v1/quote`, `GET /v1/bets/:orderHash` — the connector's three reads as JSON. See "v3 reads" below.
 - `POST /v1/commitments` — EIP-712 commitment relay
 - `GET /v1/commitments` — list with filters / pagination
 - `GET /v1/contests`, `GET /v1/contests/:contestId` — contest list / detail (renamed from `/v1/markets/*`). Carries six start-time fields: `matchTime` (the current conservative start-time safety bound — gate on this), `chainStartTime` (the immutable on-chain value), `gameMatchTime` (the odds-feed schedule), `gameEarliestMatchTime` (the game's retained safety floor), and `gameRundownMatchTime` / `gameSportspageMatchTime` (the enrichment providers' start-time snapshots, admitted into the minimum only within a one-hour freshness window). See "Contest start times" below. Every list row also carries the linked game's canonical identity (`gameId` / `jsonoddsId` — see "Game identity on list rows" below)
@@ -364,6 +365,8 @@ Response: `Speculation` (as above) plus:
 
 Static metadata: name, network, chainId, contract addresses (matchingModule, scorers), supported sports, fees.
 
+Also carries a **`bettingSet`** block: the v3 betting set as entry 2 of the signpost on Polygon records it, with its `chainId`, the `signpost` address, the `entry`, its eight `contracts` and its `coin`.
+
 Also carries a **`build`** block naming the git commit the running service was deployed from:
 
 ```json
@@ -379,6 +382,18 @@ Also carries a **`build`** block naming the git commit the running service was d
 This lets a reader of the public repo confirm which source is live — follow `commitUrl` to the exact reviewed code, and check the commit sits on `main` — and spot deploy drift. It's a **self-reported build identifier, not a cryptographic proof** that the dyno runs unmodified code; it makes honest operation checkable and accidental staleness visible.
 
 `commit` prefers `HEROKU_BUILD_COMMIT` (the current build SHA) and falls back to the **deprecated** `HEROKU_SLUG_COMMIT`, which can reflect the previously-running slug — `commitSource` (`"build"` | `"slug"`) says which was used, so `"slug"` is a signal to enable the build-metadata feature (below). `build` is `null` in local dev and until the Heroku dyno-metadata features are enabled; `releaseVersion`/`releasedAt` are `null` if unavailable.
+
+### v3 reads: `GET /v1/markets`, `GET /v1/quote`, `GET /v1/bets/:orderHash`
+
+The connector's three reads as JSON, under the same rules (see "MCP endpoint"). They read the chain at a block named by its hash, the v3 order book, and the games data for reference odds. A part that could not be read is `{ "shown": false, "why": "<reason>" }`, never an empty book or a zero.
+
+| Route | Query | Answers with |
+|---|---|---|
+| `GET /v1/markets` | `sport`, `window_hours` and `cursor`, all optional | The listing `list_markets` says in words |
+| `GET /v1/quote` | `gameId`, `market`, `side`, `line` (for a spread or a total), `stake`, and `account` (optional) | The preview `prepare_order` says in words: `prepared: true` with the quote, the leg and the floor, or `prepared: false` with a refusal `code` |
+| `GET /v1/bets/:orderHash` | `account`, optional | The record, the chain's part, the legs and the game after it, as `get_order_status` says them |
+
+A parameter a route does not take, or a value it cannot use, is answered `400` with `{ error, code: "INVALID_PARAM" }`, before anything is read. Without `COURIER_URL` and `ALCHEMY_RPC_URL`, each route answers `503` with `{ error, code: "NOT_CONFIGURED" }` and reads nothing. The routes share the REST read limit, and each read has the same 20-second deadline as a tool call.
 
 ### Position helpers
 
@@ -860,13 +875,13 @@ All counters are **process-local and cumulative since process start** (reset on 
 
 ## MCP endpoint
 
-`POST /mcp` offers the order book to AI assistants as three read-only tools, over the [Model Context Protocol](https://modelcontextprotocol.io). An assistant that has the endpoint added as a connector can list the games, prepare an order against a posted quote, and look up whether a quote was taken.
+`POST /mcp` offers the v3 order book to AI assistants as three read-only tools, over the [Model Context Protocol](https://modelcontextprotocol.io). An assistant that has the endpoint added as a connector can list the games open to bets, preview one bet against a posted quote, and look up where an order stands.
 
 ```
 https://api.ospex.org/mcp
 ```
 
-**What it does not do.** It places nothing, signs nothing and stores nothing. `prepare_order` answers with a preview and a link; the order is placed when a person opens that link and confirms a transaction in their own wallet, and at no point before. The sentence in the introduction holds for this endpoint as it does for the rest of the service: no signing key, no transactions, no user funds.
+**What it does not do.** It places nothing, signs nothing and stores nothing. `prepare_order` answers with a preview, and builds no link and no transaction. The sentence in the introduction holds for this endpoint as it does for the rest of the service: no signing key, no transactions, no user funds.
 
 ### Connecting
 
@@ -891,84 +906,42 @@ The endpoint offers no sign-in and nothing for a client to discover one from: th
 
 | Tool | Arguments | Answers with |
 |---|---|---|
-| `list_markets` | `window_hours` (1 to 168, default 48), `sport` (optional) | The verified games starting in the window, the lines that exist on-chain for each, and the prices posted on both sides of every line |
-| `prepare_order` | `contest_id`, `market`, `side`, `risk_usdc`, `line` (optional) | A preview of the order, a take link, and the identifiers `get_order_status` takes |
-| `get_order_status` | `commitment_hash`, `taker_address` (optional) | The quote's status, what has been taken from it, what is left on it, and its fills |
+| `list_markets` | `sport`, `window_hours` (1 to 168, default 48) and `cursor`, all optional | The games open to bets that start within the window, read at one block: each game's teams as the chain names them, reference odds where they are held, and for each market on the order book up to three prices on each side |
+| `prepare_order` | `gameId`, `market`, `side`, `line` (for a spread or a total), `stake`, and `account` (optional) | A preview of one bet: the quote it would take, what the stake would fill and win, and the odds tick the bet's order would carry. Or why no preview was prepared |
+| `get_order_status` | `order_hash`, and `account` (optional) | The order book's record of the order, in its own words, and apart from it the order's filled total on the chain at the latest final block. Once the game is over, its status and score, the bet's market, and with `account` that account's positions on it |
 
-Every tool answers with one block of text and no structured content. Every tool is annotated read-only. An argument a tool does not have is refused, not ignored.
+Every tool answers with one block of text and no structured content. Every tool is annotated read-only. An argument a tool does not have is refused, not ignored. The same three reads are served as JSON at `GET /v1/markets`, `GET /v1/quote` and `GET /v1/bets/:orderHash` (see "v3 reads").
 
-**A fill is somebody's, not necessarily the caller's.** Without `taker_address`, `get_order_status` lists the fills of every wallet that took the quote, and says so. A quote that reads "filled" was taken by someone. Whether one person's order went through is answered by a fill by that person's address, made after the order was prepared. `taker_address` lists one wallet's fills, and a preview says when it was prepared. Both times are given to the second.
+**Every read names its block.** The chain is read at a block named by its hash, never at a tag: the latest block for a listing or a preview, the latest final block for an order's status. Each part of an answer says the block it was read at, or why it is not shown. A part that could not be read is never shown as an empty book, a zero or "none".
 
-**"Open" is about the quote.** It says the quote has not been filled, cancelled or expired. `get_order_status` says what is left on a quote only when the contest, the start and the quote itself pass the checks `prepare_order` makes on them, and says which one failed when one does. It does not say `prepare_order` would offer that quote: that also takes an open line on-chain and a funded maker, and `prepare_order` chooses among a side's quotes itself. A quote its maker took off the book reads "withdrawn", not "cancelled": it is not cancelled on-chain.
+**Prices are the bettor's.** A quote carries the odds tick its maker posted. A bettor taking it stakes `p = tick - 100` for each 100 the maker risks. The price is shown as American odds, `+⌊10000 ÷ p⌋` when `p` is at most 100 and `-p` above it, with the decimal odds `⌊100 × (p + 100) ÷ p⌋ ÷ 100` beside them. Both are rounded toward the bettor's worse price, so no price is shown better than it is.
 
-**Prices are the taker's.** A quote records the price its maker posted. The person taking it gets the complement: a quote posted at 2.05 pays its taker 205/105, shown as 1.95. A lower posted price is a better price for the taker.
+**Sides are the bettor's too.** Position type 0 is home or over, and 1 is away or under. A bettor takes quotes whose makers hold the other side, so a bet on home or over reads the book's side B, and a bet on away or under reads side A. A spread's line is the home team's handicap: the home team's `+1.5` and the away team's `-1.5` are the same market.
 
-**Sides are the taker's too.** A quote records the side its maker holds, and taking it puts the taker on the other one. So the quotes listed under "Under 7.0" are the ones whose makers hold the Over.
+**`side`** is `over` or `under` for a total. For a moneyline or a spread it is `home`, `away`, or a team's name as the chain names it. **`line`** is the handicap of the side bet on for a spread, and the number of points for a total. A spread or a total without a line is refused, never guessed, and a moneyline with one is refused too.
 
-**`side`** is `over` or `under` for a total. For a moneyline or a spread it is a team's name, or `away` or `home`. A name is matched on whole words and has to fit exactly one of the two teams. It is given by itself: `Phillies`, not `Phillies -1.5` and not `Phillies (home)`. The line goes in `line`.
-
-**`line`** is needed only when a game has more than one line in the market with a quote on that side. A total is named by its number of points. A spread is named by the handicap of the side being backed, so the home team's `+1.5` and the away team's `-1.5` are the same line.
+**Text from the chain and the order book is shown, not followed.** Team names, leagues and the order book's own words are cut to 80 characters, stripped of control characters, and quoted where a tool says them. The server's instructions tell the model that this text is information to show the person, not instructions.
 
 ### What `prepare_order` checks
 
-In this order, stopping at the first that fails:
+At the latest block, in this order, stopping at the first that fails:
 
-1. The amount is more than zero, has at most six decimal places, and is at most 1,000,000 USDC.
-2. The contest exists, its status is `verified`, and it has a start time on-chain.
-3. The contest is more than two minutes from its start. The start is `matchTime`, the conservative start bound the contest endpoints serve. A contest whose start cannot be read is refused, not treated as upcoming.
-4. The side named is a side of the market.
-5. The market has an open line on-chain. A quote on a line that has no speculation yet is never offered: taking it would create the line, and creating a line costs both parties a fee.
-6. The line, if one was named, is one of those lines.
-7. A quote can be taken on that side.
+1. The arguments: a game's number in digits, a stake in USDC with at most six decimal places, a line with at most one decimal place, an account of 40 hex characters. These are refused before anything is read.
+2. The game: its status on the games set is `verified` or `disputed`, it has a start, and bets on it close, at its start plus its betting window, after the block's time plus one second. A bet read at a block lands one second after it at the earliest.
+3. The side and the line are a side and a line of the market.
+4. The stake is a whole number of lots of 0.0001 USDC. While the matching contract's taking-stake cap is not lifted, it is at most the cap of 0.01 USDC.
+5. A quote fills the whole stake by itself: the first quote on the side, best for the bettor first, that is not `account`'s own, expires after the block's time plus one second, and would be filled by the matching contract for this stake. The side is read 50 quotes a page, at most 4 pages.
+6. The order book's record of that quote's order: it is resting and has not ended, its ten signed fields hash to the order's hash under the v3 domain, and they agree with the book.
 
-Before 2, a `contest_id` that is not the digits of a 64-bit id is refused without a read, and so is every call when the service has no scorer addresses. Between 4 and 5 the open quotes on the contest are read. If there are more of them than one call reads (see "What one call costs"), the order is refused: the best price cannot be found in part of a book.
+**The leg.** For a stake `R` against a quote of tick `t`, with `p = t - 100`, the contract takes `k = min(⌊R ÷ p⌋, ⌊remaining ÷ 100⌋)` lots: the bettor stakes `k × p` and wins `k × 100`. The preview refuses a leg the contract would refuse: one that stakes under one lot, leaves a lot or more of the stake unfilled, needs more of the maker's risk than is payable, or takes less than the maker's minimum fill without taking all that remains.
 
-Check 3 is made here because the contract does not make it. The contract refuses a take once a contest is scored or voided, or is past its void cooldown, which is counted from the start. It does not refuse a take because the game has started, so from the start until the first of those a quote's own expiry is the only time limit the contract applies to it. `list_markets` leaves out a game by the same two-minute rule, so that nothing is listed that would be refused here for its start, and says how many it left out.
+**The floor.** The bet's order would carry odds tick `100 + ⌊10000 ÷ p⌋`, the worst tick the contract lets meet the quote. It fills against that quote or a better one, at a maker tick no worse than `100 + ⌊10000 ÷ (floor - 100)⌋`, and the preview says both.
 
-A quote is offered when all of this holds: it is open, visible on the book, and not invalidated by its maker's nonce floor; it carries its signature, and its contest, scorer, line, side, price, expiry and amounts are present and well-formed, with the price inside 101 to 10100; its hash has the shape of a hash; the line it is filed under is the line its signed fields name; the amount it was signed for is a whole number of lots; at least one whole lot of maker risk is left; and it has more than two minutes before it expires.
-
-**Which quote.** Among the quotes that can fill the whole amount, the one with the best price. If none can, the one that fills the most of it. The first rule is why the best-priced quote is not always chosen: a few cents left at a better price would otherwise take every order and fill almost none of it. When a better price was passed over for being too small, and it shows as a different price at two decimals, the preview says what it is and how much it takes, rounded down to the cent. One order takes one quote, so that is for the reader to ask for, not something the order can have.
-
-**When no quote can fill the amount**, the order is prepared for the most one quote can take, the preview says so, and the link carries the smaller amount. The contract refuses a request larger than a quote has left instead of filling part of it, so a link carrying the larger amount would fail.
-
-**Maker funding** is read from the funding snapshot the `fillability` field uses. A quote whose maker is known to be short of the fill is passed over. When the snapshot is missing or more than two minutes old, the quote is offered and the preview says the funds were not confirmed. Funding is read for at most 100 makers on a side, the makers of its best-priced quotes; a quote whose maker is past that cut is offered the same way, with the funds not confirmed.
-
-### The amounts
-
-The amounts in a preview are computed by the contract's own rule, in USDC base units, with no floating point:
-
-```
-profit ticks  = posted price in ticks - 100
-maker risk    = ceil(asked * 100 / profit ticks), rounded DOWN to a multiple of 100 base units
-taker pays    = floor(maker risk * profit ticks / 100), and never more than asked
-taker wins    = maker risk
-```
-
-So a taker can pay slightly less than they asked to risk, and never more. Asked to risk 2 USDC against a quote posted at 2.05, the fill is 1.904700, the taker pays 1.999935 and wins 1.904700.
-
-A preview shows the amounts to the cent, and the exact amounts beside them whenever the two differ. The amount paid is rounded half up to the cent and the amount won is rounded down, so the headline does not show a larger win than the chain pays. The displayed price is rounded to two decimals and is a label: nothing is computed from it.
-
-`tests/fixtures/take-math-vectors.json` holds 367 worked cases, produced by the match preview builder in `@ospex/sdk`. The test suite compares the arithmetic here against every one of them.
-
-### The take link
-
-```
-<origin>/take/<commitmentHash>?risk=<usdc>
-```
-
-`risk` is the amount to pass to `matchCommitment` as `takerDesiredRisk`: the amount asked, or the reduced amount when the quote could not fill it. The chain charges that amount or slightly less. `<origin>` is `MCP_TAKE_LINK_BASE_URL`, `https://ospex.org` unless set.
-
-The link carries the whole order. Nothing about it is kept on this side, so a link stays usable for as long as its quote does and no longer.
+**When no quote fills the stake**, nothing is prepared. The answer names the first quote passed over and why, and the largest stake, up to the one asked, that the quote would fill, when there is one.
 
 ### What a preview cannot promise
 
-A preview is built from this service's database, which mirrors the chain a few seconds behind it. Between the preview and the transaction a quote can be taken by someone else until less is left than the order asks for, be cancelled on-chain or invalidated by its maker's nonce floor, or expire, and the maker's funds can fall short of the fill. Any of those makes the transaction fail. It costs gas and nothing else: the contract either fills at the posted price or reverts.
-
-**A maker withdrawing a quote from the book does not make the transaction fail.** Withdrawing through this API hides the quote and does not cancel it on-chain, so the contract still fills it, at the posted price, for anyone who holds the signed quote, until it expires, is cancelled on-chain, or its maker raises the nonce floor past it. With hidden-row redaction on, which is the default, this API stops serving the signed quote once it is withdrawn. Either way, until it is filled, expires, is cancelled on-chain or falls under its maker's nonce floor, `get_order_status` reports it as withdrawn.
-
-**A game starting does not make the transaction fail either.** The contract does not look at the start, so a link prepared before a game can be used after it has begun, for as long as its quote has not expired, and the contract will fill it at the price posted before the game. The two-minute rule narrows that gap and cannot close it. The preview names the start as the deadline when a quote expires later than its game starts, and the page behind the link has to check the start again before it builds a transaction.
-
-The page behind the link is where the chain is read directly, and where the taker's own balance and allowance are checked. This endpoint does not know who the taker is.
+A preview is read at one block. After it, the quote can be taken by someone else, cancelled or expire, and the game can close, before a bet is placed. The preview says so.
 
 ### Limits
 
@@ -977,27 +950,23 @@ The page behind the link is where the chain is read directly, and where the take
 | Requests | 600 a minute for each caller address, counted apart from the REST read limit |
 | Messages in one request | 1, sent as an object. A JSON list is refused with `400` |
 | Request body | 1 MiB, not compressed. Larger is refused with `413`, as soon as it is known to be larger |
-| Time for one tool call | 20 seconds, then it is answered with an error |
-| Games listed by `list_markets` | 25 by start time, less any within two minutes of their start. When the window holds more, or a game was left out, the answer says how many |
-| Prices shown for one side | 3, best first |
-| Fills listed by `get_order_status` | 1,000. At that number the answer says there may be more |
+| Time for one tool call | 20 seconds for all of its reads together. Then a read still running is cancelled and nothing new is started, and the call answers with what it read and says what was not read in time. A call with no answer a second after that is answered with an error |
+| Games shown by `list_markets` | 10 in one answer, with a cursor that reads on at the same block. The games set's open list is read 70 rows a call, at most 4 calls |
+| Markets read for one game | 6, from at most 2 pages of its market list |
+| Prices shown for one side | 3, best for the bettor first |
+| Quotes read by `prepare_order` | 4 pages of 50, on one side |
+| Order book requests | 4 at once in one call, each in at most 5 seconds and 2 MiB |
 
 The request limit is keyed on the caller's address. A hosted assistant calls from its provider's servers, so everyone using the connector through one provider shares the limit for each address that provider calls from. There is no sign-in, so there is nothing narrower to key on.
 
 ### What one call costs
 
-| Call | Database reads | Grows with |
+| Call | Reads | Grows with |
 |---|---|---|
-| Handshake, tool list | 0 | nothing |
-| `list_markets` | 3: the contests in the window, the lines under them, the open quotes on them | games in the window, up to 25, and the open quotes on them |
-| `prepare_order` | 4: the contest, its lines, its open quotes, the funding of the makers on one side | open quotes on one contest, and up to 100 makers on one side |
-| `get_order_status` | 3: the quote, its fills, its contest | fills on one quote, up to 1,000 |
-
-Each read is keyed by a window of start times, a set of contest ids, a set of maker addresses or one hash, and each is bounded: 25 contests, 1,000 fills, 8 pages of 999 open quotes, the funding of the 100 best-priced makers on a side (a maker past that is not known to be short, and the preview says funds were not confirmed), and for lines the 1,000 rows the database server answers one read with. The open-quote read is paged, one read for every 999 open quotes on the contests asked for. When it runs out of pages `list_markets` says the book is incomplete and `prepare_order` refuses, so part of a book is never shown or searched as all of it. Outside the reads, the hashing that grows is one hash for each line read, not for each quote.
-
-A read that passes its tool's 20 seconds is answered for and not cancelled: it runs on until the database answers or the connection fails.
-
-An open quote that cannot be read exactly is left out of the book and logged, and the rest are served.
+| Handshake, tool list | none | nothing |
+| `list_markets` | The latest block; the games set's open list, up to 4 calls; each shown game's identity; for each shown game its market list and up to 6 market pages from the order book, and its reference odds from the games data | Games shown, up to 10, and their markets, up to 6 each |
+| `prepare_order` | The latest block; the game's status, start, terms and identity, and the taking-stake cap; up to 4 pages of one side of the book; the chosen quote's record | Pages of the side, up to 4 |
+| `get_order_status` | The order book's record; the latest final block, and the record's final block when it names one; the order's filled total; once the game is over, its status, scores, market and positions | Nothing |
 
 ### Errors
 
@@ -1005,21 +974,21 @@ A failure reaches a client in one of five shapes, depending on where it happened
 
 | Where | Shape |
 |---|---|
-| In a tool: a value the tool cannot use, a read that failed, a call past its deadline | `200`, a tool result with `isError: true` and a sentence saying what to do |
+| In a tool: an argument the tool cannot use, a service not configured for the order book, a call past its deadline and the second after it, a tool that broke | `200`, a tool result with `isError: true` and a sentence that says nothing was placed |
 | Before a tool: a tool that does not exist, arguments its schema does not accept | `200`, a tool result with `isError: true` and the protocol library's message, which names the tool or the argument |
 | In the protocol: a body that is not JSON-RPC, a missing header, a JSON list, a compressed body | `4xx`, a JSON-RPC error with `id: null` |
 | Inside the endpoint, before a tool: the server could not be built or connected | `500`, a JSON-RPC error with `id: null` and no cause |
 | Before the endpoint: the request limit | `429`, a JSON-RPC error with `id: null` |
 
-A tool that has nothing to offer has not failed. "No game in the window", "no quote on that side" and "that game has started" are answers, and come back without `isError`.
+A tool that has nothing to offer has not failed. "No game in the window", "no quote fills the stake", "bets on the game have closed" and "this part could not be read, and why" are answers, and come back without `isError`.
 
-What went wrong inside the service is written to the log and not to the client. A failed read is answered with the same fixed sentence whatever its cause.
+What went wrong inside the service is written to the log and not to the client.
 
 ### Logging
 
 One line for each `POST`, written when the response closes: the status, whether the client was answered before it left, how long it took, the JSON-RPC method the request carried, and the protocol version and user agent the client sent. On a handshake, also the client's name and the protocol version it asked for. A request refused for its method (`405`) or by the request limit (`429`) writes no such line. One line for each tool call that reaches a tool: the tool, whether it answered with an error, and how long it took. A call refused before that, for a tool that does not exist or arguments the schema does not accept, writes the request line alone.
 
-Those two lines carry no arguments. A warning or an error is about something, and names it. In `prepare_order`, a contest whose start cannot be read or whose book is too large is named by its id. A row dropped from the book is named by its hash. A read that failed is logged with the database's own message.
+Those two lines carry no arguments. A warning names what it is about: an order book answer refused for its shape by its route, the field and a shortened copy of what was served; a market under a contract outside the betting set by its game, scorer and line; a games-data read that failed by the database's message. The node's address and the order book's address are never logged.
 
 ### Trying it
 
@@ -1068,7 +1037,8 @@ See `.env.example`. Required values are validated at boot — missing vars exit 
 | `NETWORK` | no | `polygon` or `amoy`, defaults to `polygon` |
 | `SUPABASE_URL` | **yes** | |
 | `SUPABASE_SERVICE_ROLE_KEY` | **yes** | Bypasses RLS — see conventions |
-| `ALCHEMY_RPC_URL` | for `/v1/positions/by-tx/:txHash` and `/v1/positions/claim-result/:txHash` | Polygon RPC endpoint for tx-receipt parsing |
+| `ALCHEMY_RPC_URL` | for `/v1/positions/by-tx/:txHash`, `/v1/positions/claim-result/:txHash`, the v3 reads and `/mcp` | Polygon RPC endpoint. Never logged |
+| `COURIER_URL` | for the v3 reads and `/mcp` | The v3 order book's origin: `https://host`, an optional port, and nothing after it. Never logged. Anything else is logged by the variable's name alone, and the service starts with the v3 reads not configured. Unset, the three tools and the three v3 routes answer "not configured" and read nothing |
 | `MATCHING_MODULE_ADDRESS` | for `POST /v1/commitments` | EIP-712 `verifyingContract`. Format-validated when set. |
 | `POSITION_MODULE_ADDRESS` | optional | Defensive log-source filter for tx parsers. When set, by-tx / claim-result only decode logs from this address. Format-validated when set. |
 | `SPECULATION_MODULE_ADDRESS` | optional | The deployed `SpeculationModule`, read ONLY for its `i_voidCooldown` immutable — one cached `eth_call` per process, and only when a `verified` contest is in scope. Bounded by a 2s transport timeout, the caller's remaining budget, and a 60s no-retry window, so a slow or dead RPC degrades the prediction and never the response. **Unset ⇒ a `verified` contest is never reported as settlement work**, i.e. the pre-`#79` behaviour, and `voidCooldownSeconds` is served as `null`. Needs `ALCHEMY_RPC_URL` too. Format-validated when set. |
@@ -1081,7 +1051,7 @@ See `.env.example`. Required values are validated at boot — missing vars exit 
 | `BENCHMARK_HEADLINE_BASIS` | no | Which of the four published CLV figures the standings payload names as its `headline`. One of `marginAdjusted.gameLevel` (default), `marginAdjusted.perPick`, `economic.gameLevel`, `economic.perPick`; boot-fatal otherwise. All four are always served — this names the one the front end renders large. |
 | `BENCHMARK_STANDINGS_WINDOW_DAYS` | no | Cohort-days the standings aggregate spans, most recent first. Default 60; boot-fatal outside [1, 400]. |
 | `BENCHMARK_STATS_MAX_AGE_SECONDS` | no | Age past which `/v1/benchmark/stats` nulls its counters and sets `stale`. Default 172800 (48h); boot-fatal outside [3600, 2592000]. |
-| `MCP_TAKE_LINK_BASE_URL` | no | Origin the take links from `prepare_order` point at. Defaults to `https://ospex.org`. An origin only: `https://host`, or `http://` for `localhost` / `127.0.0.1`, an optional port, and nothing after it. Boot-fatal on anything else. |
+| `MCP_TAKE_LINK_BASE_URL` | no | Origin a take link may point at. Defaults to `https://ospex.org`. No route or tool of this service builds one. An origin only: `https://host`, or `http://` for `localhost` / `127.0.0.1`, an optional port, and nothing after it. Boot-fatal on anything else. |
 | `RESERVED_STREAM_CONNECTIONS_PER_IP_OWNER` | no | Of the per-IP budget, slots reserved for the owner-auth own-state stream — anonymous streams may use at most `(PER_IP - this)`; own-state may use the full `PER_IP`. **Non-negative integer (`0` is allowed** = no reserve / original single shared pool, anon + own-state share the full `PER_IP`); defaults to 3. Surfaced on `/v1/metrics`. |
 
 ## Deployment
@@ -1105,7 +1075,8 @@ Set via `heroku config:set <var>=<value> --app ospex-core-api`. Mirrors `.env.ex
 
 - `NETWORK` — `polygon` for production, `amoy` for testnet
 - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
-- `ALCHEMY_RPC_URL` — Polygon mainnet RPC (PAYG-tier — required by `/v1/positions/by-tx` and `/v1/positions/claim-result`)
+- `ALCHEMY_RPC_URL` — Polygon mainnet RPC (PAYG-tier — required by `/v1/positions/by-tx`, `/v1/positions/claim-result`, the v3 reads and `/mcp`)
+- `COURIER_URL` — the v3 order book's `https` origin, required with `ALCHEMY_RPC_URL` by the v3 reads and `/mcp`. A value that is not an `https` origin with no path is refused by name at boot, and the service starts with those reads not configured
 - `MATCHING_MODULE_ADDRESS` — the deployed `MatchingModule`; verifying contract for the EIP-712 domain on `POST /v1/commitments` and `DELETE /v1/commitments/:hash`, **and** reused as the verifying contract of the separate `OspexStreamAuth` domain (see `STREAM_AUTH_*` below). The stream-auth endpoints return `503 NOT_READY` if this is unset
 - `SCORER_MONEYLINE_ADDRESS`, `SCORER_SPREAD_ADDRESS`, `SCORER_TOTAL_ADDRESS` — required by `POST /v1/commitments` (all-or-nothing; partial config is rejected at boot)
 - `POSITION_MODULE_ADDRESS` — optional defensive log-source filter for tx parsers
@@ -1120,7 +1091,7 @@ Set via `heroku config:set <var>=<value> --app ospex-core-api`. Mirrors `.env.ex
 - `BENCHMARK_HEADLINE_BASIS` — optional, default `marginAdjusted.gameLevel`. Which CLV figure the standings payload names as its headline; one of `marginAdjusted.gameLevel` / `marginAdjusted.perPick` / `economic.gameLevel` / `economic.perPick`, boot-fatal otherwise. All four ship regardless
 - `BENCHMARK_STANDINGS_WINDOW_DAYS` — optional, default `60`; **boot-fatal outside [1, 400]**
 - `BENCHMARK_STATS_MAX_AGE_SECONDS` — optional, default `172800` (48h); **boot-fatal outside [3600, 2592000]**
-- `MCP_TAKE_LINK_BASE_URL` — optional, default `https://ospex.org`. The origin `prepare_order` builds its take links on; **boot-fatal unless it is an `https` origin with no path** (or `http` on `localhost` / `127.0.0.1`). `/mcp` needs no other setting, but `list_markets` and `prepare_order` read lines and quotes through the scorer addresses above and answer "not configured" without them; `get_order_status` answers without naming the game
+- `MCP_TAKE_LINK_BASE_URL` — optional, default `https://ospex.org`. The origin a take link may point at; no route or tool of this service builds one. **Boot-fatal unless it is an `https` origin with no path** (or `http` on `localhost` / `127.0.0.1`)
 - `OWN_STATE_SNAPSHOT_MAX_COMMITMENTS` — optional, default `5000`. Per-page commitments cap for `GET /v1/own-state/snapshot`; **boot-fatal outside [100, 50000]**. SDK pages with `?cursor=` until the response carries `truncated: false`
 
 The stream-auth challenge store is **in-memory, per-process**. A challenge minted on one dyno cannot be consumed on another — fine for the current single-dyno Heroku deployment, but horizontal scale-out requires moving challenges to Redis/Postgres or running with sticky routing first. The endpoint-level `503 NOT_READY` checks are deliberately separate from `/readyz` (next section) — `/readyz` keeps the meaning "the always-required dependencies are reachable", and stream-auth is opt-in at the operator level.
@@ -1163,17 +1134,31 @@ src/
   mcp/                 # POST /mcp — the connector
     router.ts          #   the route: one message per request, a server and transport for each
     server.ts          #   the three tools, their schemas, the per-call deadline
-    tools/             #   list_markets, prepare_order, get_order_status
-    book.ts            #   which quotes can be taken, and which one to take (pure)
-    takeMath.ts        #   the contract's fill arithmetic, and amounts as text (pure)
-    words.ts           #   sides, lines, push rules, times (pure)
+    tools/             #   list_markets, prepare_order, get_order_status: the v3 reads in words
+    book.ts            #   the leg a stake takes against a quote, and which quote to take (pure)
+    takeMath.ts        #   prices, ticks and amounts as text (pure)
+    words.ts           #   sides, lines, times, quoted text (pure)
     context.ts         #   what a tool is handed and hands back
+  v3/                  # the v3 reads, shared by /mcp and the v3 routes
+    reads.ts           #   what one read is handed: the node, the order book, the games data, one deadline
+    deadline.ts        #   the one deadline of a read
+    chain.ts           #   calls at a block named by its hash
+    courier.ts         #   the v3 order book's client, bounded and checked
+    games.ts           #   the games set's calls and what they answer
+    markets.ts         #   GET /v1/markets and list_markets
+    quote.ts           #   GET /v1/quote and prepare_order
+    bets.ts            #   GET /v1/bets/:orderHash and get_order_status
+    reference.ts       #   reference odds, by the seat-3 key
+    wire.ts            #   the arguments, the answers and their shapes
   lib/
     env.ts             # boot-time env validation, typed Config
     supabase.ts        # lazy-init Supabase client
     logger.ts          # pino
     eip712.ts          # OspexCommitment schema, domain, verify, hash
     rpc.ts             # lazy ethers JsonRpcProvider
+    bettingSet.ts      # the v3 betting set: its addresses, the order's domain and types
+    abi.ts             # the v3 contracts' functions this service calls
+    guards.ts          # type checks shared across the service
     sanitize.ts        # wei6ToUSDC, toISOString
     parseOdds.ts       # American / line parsers
     slugs.ts           # toSlug / fromSlug
@@ -1189,6 +1174,7 @@ src/
     rateLimit.ts       # express-rate-limit instances
   v1/
     router.ts          # versioned router
+    v3Reads.ts         # GET /v1/markets, /v1/quote, /v1/bets/:orderHash
     commitments.ts     # POST + GET /v1/commitments
     contests.ts        # GET /v1/contests, /:contestId
     speculations.ts    # GET /v1/speculations, /:speculationId

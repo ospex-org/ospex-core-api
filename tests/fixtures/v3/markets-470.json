@@ -1,0 +1,178 @@
+{
+  "request": "GET /v1/markets?sport=nba",
+  "note": "The example answer for game 470. Chain values are the games set's at block 98454007 and the reference odds are as the games data served them on 12/4; the quote and the courier's blocks are made up.",
+  "answer": {
+    "shown": true,
+    "value": {
+      "block": {
+        "number": "98454007",
+        "hash": "0xe57b248322f7256753af79a5bf33e719a33af010a365bd54f171398376f4f45e",
+        "time": "1796386500"
+      },
+      "sport": "nba",
+      "windowHours": 48,
+      "position": 0,
+      "openTotal": "3",
+      "rowsRead": 3,
+      "notListed": {
+        "other-sport": 2
+      },
+      "games": [
+        {
+          "gameId": "470",
+          "league": "nba",
+          "status": "verified",
+          "start": "1796428800",
+          "closesAt": "1796515200",
+          "identity": {
+            "shown": true,
+            "value": {
+              "home": "Atlanta Hawks",
+              "away": "Philadelphia 76ers",
+              "referenceKey": "56e30121-85e5-4578-aa19-f9e1b29ba158"
+            }
+          },
+          "reference": {
+            "shown": true,
+            "value": {
+              "moneyline": {
+                "upstreamLastUpdated": "2026-12-04T12:10:52+00:00",
+                "pollCapturedAt": "2026-12-04T12:18:27.511+00:00",
+                "changedAt": "2026-12-04T06:25:17.134+00:00",
+                "market": "moneyline",
+                "awayOddsAmerican": -122,
+                "homeOddsAmerican": 102
+              },
+              "spread": {
+                "upstreamLastUpdated": "2026-12-04T12:10:52+00:00",
+                "pollCapturedAt": "2026-12-04T12:18:27.599+00:00",
+                "changedAt": "2026-12-04T10:09:24.089+00:00",
+                "market": "spread",
+                "awayLine": -1.5,
+                "homeLine": 1.5,
+                "awayOddsAmerican": -110,
+                "homeOddsAmerican": -110
+              },
+              "total": {
+                "upstreamLastUpdated": "2026-12-04T12:10:52+00:00",
+                "pollCapturedAt": "2026-12-04T12:18:27.672+00:00",
+                "changedAt": "2026-12-04T05:55:16.371+00:00",
+                "market": "total",
+                "line": 227,
+                "overOddsAmerican": -110,
+                "underOddsAmerican": -110
+              }
+            }
+          },
+          "markets": {
+            "shown": true,
+            "value": {
+              "list": [
+                {
+                  "block": {
+                    "number": "98454009",
+                    "hash": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                    "time": "1796386504"
+                  },
+                  "final": {
+                    "number": "98453975",
+                    "hash": "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                    "time": "1796386436"
+                  }
+                }
+              ],
+              "markets": [
+                {
+                  "market": "moneyline",
+                  "scorer": "0x04cd55E6B929DE48F2CE29CeeD1D86C3920bC0bC",
+                  "lineTicks": 0,
+                  "page": {
+                    "shown": true,
+                    "value": {
+                      "block": {
+                        "number": "98454010",
+                        "hash": "0xb2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+                        "time": "1796386506"
+                      },
+                      "final": {
+                        "number": "98453976",
+                        "hash": "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+                        "time": "1796386438"
+                      }
+                    }
+                  },
+                  "sides": {
+                    "home": {
+                      "positionType": 0,
+                      "quotes": {
+                        "live": 0,
+                        "boundReached": false,
+                        "block": {
+                          "number": "98454009",
+                          "hash": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                          "time": "1796386504"
+                        },
+                        "final": {
+                          "number": "98453975",
+                          "hash": "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                          "time": "1796386436"
+                        }
+                      },
+                      "levels": {
+                        "shown": true,
+                        "value": []
+                      },
+                      "untakeable": 0,
+                      "complete": true
+                    },
+                    "away": {
+                      "positionType": 1,
+                      "quotes": {
+                        "live": 1,
+                        "boundReached": false,
+                        "block": {
+                          "number": "98454009",
+                          "hash": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+                          "time": "1796386504"
+                        },
+                        "final": {
+                          "number": "98453975",
+                          "hash": "0xf1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+                          "time": "1796386436"
+                        }
+                      },
+                      "levels": {
+                        "shown": true,
+                        "value": [
+                          {
+                            "makerOddsTick": 227,
+                            "perLot": {
+                              "bettor": 127,
+                              "maker": 100
+                            },
+                            "priceAmerican": "-127",
+                            "priceDecimal": "1.78",
+                            "quotes": 1,
+                            "bettorCapacity": "25400",
+                            "minStake": "200"
+                          }
+                        ]
+                      },
+                      "untakeable": 0,
+                      "complete": true
+                    }
+                  }
+                }
+              ],
+              "marketsNotRead": 0,
+              "listComplete": true,
+              "otherScorers": []
+            }
+          }
+        }
+      ],
+      "gamesNotShown": 0,
+      "rowsNotRead": 0
+    }
+  }
+}

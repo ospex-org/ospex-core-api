@@ -37,13 +37,35 @@ const NETWORK_COLUMN = 'network';
 const GAME_READ_FAILED = 'game odds: games query failed';
 const ODDS_READ_FAILED = 'game odds: current_odds query failed';
 
+/** A game's latest reference odds, a market null where the games data holds no row for it. */
+export interface GameOdds {
+  moneyline: MoneylineOdds | null;
+  spread: SpreadOdds | null;
+  total: TotalOdds | null;
+}
+
 interface GameOddsResponse {
   gameId: string;
-  odds: {
-    moneyline: MoneylineOdds | null;
-    spread: SpreadOdds | null;
-    total: TotalOdds | null;
-  };
+  odds: GameOdds;
+}
+
+/** The `current_odds` rows of the game keyed `key` on `network`, as the three markets' shapes; or the read's failure. */
+export async function readGameOdds(network: string, key: string): Promise<{ ok: true; odds: GameOdds } | { ok: false; message: string }> {
+  const oddsRes = await getSupabase()
+    .from(ODDS_TABLE)
+    .select(CURRENT_ODDS_COLUMNS)
+    .eq(NETWORK_COLUMN, network)
+    .eq(GAME_KEY_COLUMN, key);
+  if (oddsRes.error) return { ok: false, message: oddsRes.error.message };
+  const odds: GameOdds = { moneyline: null, spread: null, total: null };
+  for (const row of oddsRes.data) {
+    const shape = rowToMarketOdds(row);
+    if (shape === null) continue;
+    if (shape.market === 'moneyline') odds.moneyline = shape;
+    else if (shape.market === 'spread') odds.spread = shape;
+    else odds.total = shape;
+  }
+  return { ok: true, odds };
 }
 
 /**
@@ -80,14 +102,10 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
     return;
   }
 
-  const oddsRes = await getSupabase()
-    .from(ODDS_TABLE)
-    .select(CURRENT_ODDS_COLUMNS)
-    .eq(NETWORK_COLUMN, network)
-    .eq(GAME_KEY_COLUMN, key);
+  const read = await readGameOdds(network, key);
 
-  if (oddsRes.error) {
-    logger.error({ err: oddsRes.error.message, gameId: key }, ODDS_READ_FAILED);
+  if (!read.ok) {
+    logger.error({ err: read.message, gameId: key }, ODDS_READ_FAILED);
     res.status(500).json({
       error: 'Failed to fetch odds.',
       code: 'INTERNAL_ERROR',
@@ -95,14 +113,5 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
     return;
   }
 
-  const odds: GameOddsResponse['odds'] = { moneyline: null, spread: null, total: null };
-  for (const row of oddsRes.data) {
-    const shape = rowToMarketOdds(row);
-    if (shape === null) continue;
-    if (shape.market === 'moneyline') odds.moneyline = shape;
-    else if (shape.market === 'spread') odds.spread = shape;
-    else odds.total = shape;
-  }
-
-  res.status(200).json({ gameId: key, odds } satisfies GameOddsResponse);
+  res.status(200).json({ gameId: key, odds: read.odds } satisfies GameOddsResponse);
 }

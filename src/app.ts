@@ -8,7 +8,9 @@ import type { ContestsViewReadiness, SupabaseReadiness } from './lib/readiness.j
 import { asyncHandler } from './middleware/asyncHandler.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createMcpRouter } from './mcp/router.js';
-import { v1Router } from './v1/router.js';
+import type { CourierTransport } from './v3/courier.js';
+import { readsOpener } from './v3/reads.js';
+import { v1Router, v3Router } from './v1/router.js';
 
 /**
  * The Express app, separate from the process that listens on it.
@@ -54,8 +56,10 @@ function checkCommitmentsConfig(
   return { configured: false, missing };
 }
 
-export function buildApp(config: ReturnType<typeof loadConfig>): express.Express {
+/** The app on `config`. The v3 reads reach the courier through `courierTransport`: `fetch`, outside the tests. */
+export function buildApp(config: ReturnType<typeof loadConfig>, courierTransport: CourierTransport = fetch): express.Express {
   const app = express();
+  const open = readsOpener(config, courierTransport);
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
@@ -79,11 +83,7 @@ export function buildApp(config: ReturnType<typeof loadConfig>): express.Express
   // read is answered in the protocol's own error shape. See mcp/router.ts.
   app.use(
     '/mcp',
-    createMcpRouter({
-      network: config.network,
-      scorers: config.scorers,
-      takeLinkBaseUrl: config.mcpTakeLinkBaseUrl,
-    }),
+    createMcpRouter({ open }),
   );
 
   app.use(express.json({ limit: '1mb' }));
@@ -130,6 +130,7 @@ export function buildApp(config: ReturnType<typeof loadConfig>): express.Express
     }),
   );
 
+  app.use('/v1', v3Router(open));
   app.use('/v1', v1Router);
 
   app.use((_req: Request, res: Response) => {

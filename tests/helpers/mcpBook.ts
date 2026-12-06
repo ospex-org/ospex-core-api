@@ -169,6 +169,9 @@ export interface Tables {
   commitments?: Row[];
   maker_funding?: Row[];
   position_fills?: Row[];
+  games?: Row[];
+  teams?: Row[];
+  current_odds?: Row[];
 }
 
 export function tableOf(request: CapturedRequest): string {
