@@ -560,6 +560,7 @@ const OTHER_ACCOUNT = '0x4000000000000000000000000000000000000004';
 const SPREAD_472 = { scorer: BETTING_SET.spreadScorer, lineTicks: -15 };
 const OPERATION_MS = 20_000;
 const PAST_THE_DEADLINE_MS = 30_000;
+const TIMER_SLACK_MS = 50;
 
 describe("the taking order's signed tick and the worst maker tick it meets", () => {
   it('signs tick 178 against maker tick 227, whose worst maker tick met is 228: -128 (1.78), not -127', async () => {
@@ -780,7 +781,7 @@ describe('every chain read of a preview, failed two ways, is not shown', () => {
       const reads: Record<string, string | CallAnswer> = game470();
       delete reads[status];
       const answer = await at(reads, { calls: { [callKey(H.hash, contractOf(status), calldata(status))]: 'hang' } });
-      expect(Date.now() - started).toBeGreaterThanOrEqual(OPERATION_MS - 50);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(OPERATION_MS - TIMER_SLACK_MS);
       if (answer.prepared) throw new Error('prepared');
       expect(answer.refusal).toEqual({ code: 'NOT_SHOWN', what: 'game', why: 'not-read-in-time' });
     },

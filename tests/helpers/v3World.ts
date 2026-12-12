@@ -9,6 +9,8 @@ interface Encoded {
 }
 
 const ENCODED: Encoded = JSON.parse(readFileSync(new URL('../fixtures/v3/encoded.json', import.meta.url), 'utf8'));
+const HEX_DIGITS_PER_BYTE = 2;
+const INVALID_UTF8_BYTE_HEX = 'ff';
 
 /** The block the games' values were read at, live. */
 export const H: Block = {
@@ -52,7 +54,7 @@ export function invalidUtf8(name: string, text: string): CallAnswer {
   const good = Buffer.from(text, 'utf8').toString('hex');
   const output = encoded(name);
   if (output.split(good).length !== 2) throw new Error(`${name} does not hold ${text} once`);
-  return { result: output.replace(good, `${good.slice(0, -2)}ff`) };
+  return { result: output.replace(good, `${good.slice(0, -HEX_DIGITS_PER_BYTE)}${INVALID_UTF8_BYTE_HEX}`) };
 }
 
 /** The contract a call's name starts with: `games.`, `matching.`, `markets.` or `positions.`. */
