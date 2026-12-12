@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BETTING_SET } from '../src/lib/bettingSet.js';
+import { bettorPrice } from '../src/mcp/takeMath.js';
 import { MAX_BODY_BYTES } from '../src/v3/courier.js';
 import type { Block, CourierWhy, QuoteAnswer } from '../src/v3/wire.js';
 import {
@@ -564,6 +565,7 @@ const TIMER_SLACK_MS = 50;
 
 describe("the taking order's signed tick and the worst maker tick it meets", () => {
   it('signs tick 178 against maker tick 227, whose worst maker tick met is 228: -128 (1.78), not -127', async () => {
+    expect(bettorPrice(227)).toEqual({ american: '-127', decimal: '1.78' });
     const answer = await quote(await app470(onHawks(quoteOf('maker-470-moneyline-hawks-227'))), 'stake=0.01');
     if (!answer.prepared) throw new Error(`not prepared: ${JSON.stringify(answer.refusal)}`);
     expect(answer.quote.order.oddsTick).toBe(227);
