@@ -92,8 +92,9 @@ export function buildMcpServer(open: OpenReads, deadlineMs: number = TOOL_DEADLI
       description:
         'Lists the games open to bets on Ospex that start within the window, read at one block of the chain: each ' +
         "game's teams as the chain names them, reference odds from outside Ospex where they are held, and for each " +
-        'market on the order book up to three prices on each side, best for the bettor first, with the most one bet ' +
-        'can stake at each and the least it takes. A long list comes in pages: pass the next value as cursor to read ' +
+        "market on the order book up to three prices on each side, best for the bettor first, with each price's fill " +
+        'bound and smallest stake by this read, both for its largest single quote. A long list comes in pages: pass ' +
+        'the next value as cursor to read ' +
         'on at the same block. Reading places nothing.',
       inputSchema: LIST_MARKETS_ARGS,
       annotations: READ_ONLY,
