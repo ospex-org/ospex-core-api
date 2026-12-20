@@ -13,6 +13,7 @@ import { logger, formatError } from '../lib/logger.js';
  * - `AUTH_INVALID`         — Signature verification failed or action type mismatch
  * - `AUTH_REPLAY`          — Nonce has already been used for this wallet
  * - `AUTH_INVALID_WALLET`  — Wallet address is malformed or invalid
+ * - `LEGACY_QUOTES_CLOSED` — New signed quotes are refused on `POST /v1/commitments`
  */
 export interface ApiError {
   error: string;

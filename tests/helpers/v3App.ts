@@ -17,6 +17,8 @@ export interface V3Setup {
   referenceOverride?: (request: CapturedRequest, index: number) => FakeReply | undefined;
   /** Leaves the courier's or the node's address out of the configuration. */
   notConfigured?: 'courier' | 'node';
+  /** Values of the app's configuration that the test sets, over the ones that this helper sets. */
+  config?: Partial<Config>;
 }
 
 export interface Log {
@@ -161,6 +163,7 @@ export async function startV3App(setup: V3Setup): Promise<V3App> {
   const config = testConfig(database.url, {
     ...(setup.notConfigured === 'node' ? {} : { alchemyRpcUrl: node.url }),
     ...(setup.notConfigured === 'courier' ? {} : { courierUrl: COURIER_PLACEHOLDER }),
+    ...setup.config,
   });
   const log: Log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), fatal: vi.fn(), debug: vi.fn() };
   vi.resetModules();

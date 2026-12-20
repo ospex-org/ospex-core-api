@@ -11,7 +11,7 @@ Live on Polygon mainnet. The API surface today:
 - `/healthz` (liveness), `/readyz` (readiness)
 - **Connector:** `POST /mcp` — the v3 order book as three read-only tools for AI assistants (`list_markets`, `prepare_order`, `get_order_status`), over the Model Context Protocol. No sign-in, no stored state, nothing placed. See "MCP endpoint" below.
 - `GET /v1/markets`, `GET /v1/quote`, `GET /v1/bets/:orderHash` — the connector's three reads as JSON. See "v3 reads" below.
-- `POST /v1/commitments` — EIP-712 commitment relay
+- `POST /v1/commitments` — EIP-712 commitment relay, closed to new quotes: every post is answered `403 LEGACY_QUOTES_CLOSED`
 - `GET /v1/commitments` — list with filters / pagination
 - `GET /v1/contests`, `GET /v1/contests/:contestId` — contest list / detail (renamed from `/v1/markets/*`). Carries six start-time fields: `matchTime` (the current conservative start-time safety bound — gate on this), `chainStartTime` (the immutable on-chain value), `gameMatchTime` (the odds-feed schedule), `gameEarliestMatchTime` (the game's retained safety floor), and `gameRundownMatchTime` / `gameSportspageMatchTime` (the enrichment providers' start-time snapshots, admitted into the minimum only within a one-hour freshness window). See "Contest start times" below. Every list row also carries the linked game's canonical identity (`gameId` / `jsonoddsId` — see "Game identity on list rows" below)
 - `GET /v1/speculations`, `GET /v1/speculations/:speculationId` — speculation list (filters: `contestId`, `sport`, `status`) / detail (with orderbook + parent contest context)
@@ -80,6 +80,16 @@ Most read endpoints share `readRateLimit` (600 req/min per IP); the write endpoi
 
 ### `POST /v1/commitments`
 
+**Closed to new quotes.** Every post that passes the body parser and the rate limit is answered `403`:
+
+```json
+{ "error": "New quotes are closed on this API; you can still read or cancel existing quotes.", "code": "LEGACY_QUOTES_CLOSED" }
+```
+
+The refusal runs before the signature is read, so a post is refused whatever it carries, and nothing is stored. `DELETE /v1/commitments/:hash` and every read are unchanged. A quote posted before the close keeps its signature: it can still be matched on chain until it expires or is cancelled.
+
+The rest of this section describes the relay while it was open. Its handler is unchanged and sits behind the refusal (`src/middleware/legacyQuotes.ts`).
+
 Accepts a signed EIP-712 `OspexCommitment` from a maker, persists it to Supabase as `status: 'open'`, and returns the stored row. Idempotent on `commitment_hash`: a duplicate post returns 200 with the existing row instead of 409. If a row exists from the indexer (no signature yet), the API enriches it with the maker's signature, full risk amount, nonce, expiry, and speculation key.
 
 Body shape:
@@ -113,7 +123,7 @@ Notes:
 - Rate-limited at 60 requests/minute per IP.
 - The API also pre-checks `maker_nonce_floors` and rejects commitments with `nonce < min_nonce` as `400 NONCE_TOO_LOW` so unfillable orders never reach the open feed.
 
-Responses: `201 Created` on new, `200 OK` on duplicate, `400` for validation, `401 AUTH_INVALID` on signature mismatch, `429`, `500`.
+Responses while closed: `403 LEGACY_QUOTES_CLOSED`; `429 RATE_LIMIT_EXCEEDED` past the rate limit; `500 INTERNAL_ERROR` for a body that is not JSON or is over 1 MB. While open: `201 Created` on new, `200 OK` on duplicate, `400` for validation, `401 AUTH_INVALID` on signature mismatch, `429`, `500`.
 
 ### `GET /v1/commitments`
 
@@ -1171,6 +1181,7 @@ src/
     asyncHandler.ts    # error-forwarding wrapper
     errorHandler.ts    # final 500 handler, ApiError shape
     eip712Auth.ts      # per-action signature verifier
+    legacyQuotes.ts    # the refusal of every new quote on POST /v1/commitments
     rateLimit.ts       # express-rate-limit instances
   v1/
     router.ts          # versioned router
