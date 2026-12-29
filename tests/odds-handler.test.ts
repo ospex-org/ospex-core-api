@@ -168,6 +168,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstreamLastUpdated: '2026-05-08T22:00:00Z',
       pollCapturedAt: '2026-05-08T22:00:30Z',
       changedAt: '2026-05-08T22:00:30Z',
+      blend: null,
     });
     // Spec says: moneyline has no `line` field at all.
     expect(body.odds.moneyline).not.toHaveProperty('line');
@@ -205,6 +206,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstreamLastUpdated: '2026-05-08T22:00:00Z',
       pollCapturedAt: '2026-05-08T22:00:30Z',
       changedAt: '2026-05-08T22:00:30Z',
+      blend: null,
     });
     // Spec: spread does NOT carry a generic `line` to avoid the side-ambiguity
     // that prompted this design.
@@ -268,6 +270,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstreamLastUpdated: '2026-05-08T22:00:00Z',
       pollCapturedAt: '2026-05-08T22:00:30Z',
       changedAt: '2026-05-08T22:00:30Z',
+      blend: null,
     });
     // Spec: total uses over/under naming exclusively. away/home naming
     // would leak the writer's storage convention.

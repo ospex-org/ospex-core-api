@@ -15,6 +15,14 @@ function row(o: Partial<CurrentOddsRow> = {}): CurrentOddsRow {
     upstream_last_updated: T1,
     poll_captured_at: T1,
     changed_at: T1,
+    source: 'ospex_blend',
+    away_p_novig: 0.5,
+    home_p_novig: 0.5,
+    away_p_market: 0.5238095238,
+    home_p_market: 0.5238095238,
+    sources_at_line: 5,
+    sources_counted: 3,
+    no_number_reason: null,
     ...o,
   };
 }
@@ -33,6 +41,21 @@ describe('classifyOddsUpdate', () => {
 
   it('is a change when changed_at advances even with identical prices', () => {
     expect(classifyOddsUpdate(row(), row({ changed_at: T2 }))).toBe('change');
+  });
+
+  it.each([
+    { away_p_novig: 0.5000000001 },
+    { home_p_novig: 0.4999999999 },
+    { away_p_market: 0.5238095239 },
+    { home_p_market: 0.5238095237 },
+    { no_number_reason: 'too few sources' },
+  ])('is a change when %o moves alone and the shown prices stay', (moved) => {
+    expect(classifyOddsUpdate(row(), row(moved))).toBe('change');
+    expect(classifyOddsUpdate(row(moved), row())).toBe('change');
+  });
+
+  it('is a refresh when a count of bookmakers moves alone in a newer poll', () => {
+    expect(classifyOddsUpdate(row(), row({ sources_at_line: 6, sources_counted: 4, poll_captured_at: T2 }))).toBe('refresh');
   });
 
   it('is a refresh when only poll/upstream timestamps advance', () => {

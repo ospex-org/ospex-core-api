@@ -197,6 +197,7 @@ function spreadOdds(o: Partial<MarketOdds> = {}): MarketOdds {
     upstreamLastUpdated: T1,
     pollCapturedAt: T1,
     changedAt: T1,
+    blend: null,
     ...o,
   } as MarketOdds;
 }

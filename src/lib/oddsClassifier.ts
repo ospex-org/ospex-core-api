@@ -9,19 +9,25 @@
  * in the Realtime payload — confirmed in the indexer schema):
  *
  *   - INSERT (no oldRow)                                      → 'change'
- *   - any tracked price column differs                        → 'change'
+ *   - any tracked column differs                              → 'change'
  *   - changed_at advances                                     → 'change'
  *   - else upstream_last_updated || poll_captured_at advances → 'refresh'
  *   - else                                                    → 'none'
  *
- * Tracked price columns: line, away_odds_american, home_odds_american.
+ * Tracked columns: line, away_odds_american, home_odds_american, and of a
+ * blend its four chances and the reason for no number. A chance can move while
+ * the price rounded from it stays. The two counts of bookmakers are not
+ * tracked: a count that moves alone comes with the next refresh.
  *
  * Timestamps are compared via Date.parse, which handles the tz-aware ISO
  * strings PostgREST/Realtime emit. NaN comparisons fall through to false, so a
  * malformed timestamp just suppresses that signal — the function never throws.
  */
 
-/** A row of `current_odds`, snake_case as it arrives from Supabase. */
+/**
+ * A row of `current_odds`, snake_case as it arrives from Supabase. The columns
+ * from `away_p_novig` down are null on every row whose source is not the blend.
+ */
 export interface CurrentOddsRow {
   network: string;
   jsonodds_id: string;
@@ -32,7 +38,26 @@ export interface CurrentOddsRow {
   upstream_last_updated: string;
   poll_captured_at: string;
   changed_at: string;
+  source: string;
+  away_p_novig: number | null;
+  home_p_novig: number | null;
+  away_p_market: number | null;
+  home_p_market: number | null;
+  sources_at_line: number | null;
+  sources_counted: number | null;
+  no_number_reason: string | null;
 }
+
+const TRACKED_COLUMNS = [
+  'line',
+  'away_odds_american',
+  'home_odds_american',
+  'away_p_novig',
+  'home_p_novig',
+  'away_p_market',
+  'home_p_market',
+  'no_number_reason',
+] as const satisfies ReadonlyArray<keyof CurrentOddsRow>;
 
 export type OddsUpdateClass = 'change' | 'refresh' | 'none';
 
@@ -42,12 +67,7 @@ export function classifyOddsUpdate(
 ): OddsUpdateClass {
   if (!oldRow) return 'change';
 
-  const priceChanged =
-    oldRow.line !== newRow.line ||
-    oldRow.away_odds_american !== newRow.away_odds_american ||
-    oldRow.home_odds_american !== newRow.home_odds_american;
-
-  if (priceChanged) return 'change';
+  if (TRACKED_COLUMNS.some((column) => oldRow[column] !== newRow[column])) return 'change';
 
   if (advanced(oldRow.changed_at, newRow.changed_at)) return 'change';
 

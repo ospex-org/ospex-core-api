@@ -41,7 +41,8 @@
                 "changedAt": "2026-12-04T06:25:17.134+00:00",
                 "market": "moneyline",
                 "awayOddsAmerican": -122,
-                "homeOddsAmerican": 102
+                "homeOddsAmerican": 102,
+                "blend": null
               },
               "spread": {
                 "upstreamLastUpdated": "2026-12-04T12:10:52+00:00",
@@ -51,7 +52,8 @@
                 "awayLine": -1.5,
                 "homeLine": 1.5,
                 "awayOddsAmerican": -110,
-                "homeOddsAmerican": -110
+                "homeOddsAmerican": -110,
+                "blend": null
               },
               "total": {
                 "upstreamLastUpdated": "2026-12-04T12:10:52+00:00",
@@ -60,7 +62,8 @@
                 "market": "total",
                 "line": 227,
                 "overOddsAmerican": -110,
-                "underOddsAmerican": -110
+                "underOddsAmerican": -110,
+                "blend": null
               }
             }
           },

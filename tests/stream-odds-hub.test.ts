@@ -115,6 +115,48 @@ function makeHub(client: SupabaseClient, resetDelayMs = 1e9): OddsHub {
   return new OddsHub({ getClient: () => client, getNetwork: () => 'polygon', resetDelayMs });
 }
 
+describe('OddsHub and a number made from several bookmakers', () => {
+  const blend = (o: Record<string, unknown> = {}): Record<string, unknown> =>
+    oddsRow({
+      source: 'ospex_blend',
+      away_p_novig: 0.5,
+      home_p_novig: 0.5,
+      away_p_market: 0.5238095238,
+      home_p_market: 0.5238095238,
+      sources_at_line: 5,
+      sources_counted: 3,
+      no_number_reason: null,
+      ...o,
+    });
+  const GONE = {
+    line: null,
+    away_odds_american: null,
+    home_odds_american: null,
+    away_p_novig: null,
+    home_p_novig: null,
+    away_p_market: null,
+    home_p_market: null,
+    sources_at_line: 2,
+    sources_counted: 0,
+    no_number_reason: 'too few at one line',
+  };
+
+  it('sends a chance that moves under the same price, and a number that goes, each as a change with the whole blend', () => {
+    const { client, channels } = makeRealtime();
+    const hub = makeHub(client);
+    const c = collector('jo-1', 'spread');
+    hub.subscribe(c.jsonoddsId, c.market, c.cb);
+    const moved = blend({ away_p_novig: 0.4999, home_p_novig: 0.5001, poll_captured_at: T2 });
+    channels[0]?.emit(evt(moved, blend()));
+    channels[0]?.emit(evt(blend(GONE), moved));
+    expect(c.refreshes).toEqual([]);
+    expect(c.changes).toMatchObject([
+      { homeLine: -3.5, awayOddsAmerican: -110, blend: { awayFairProbability: 0.4999, homeFairProbability: 0.5001, noNumberReason: null } },
+      { homeLine: null, awayOddsAmerican: null, blend: { awayFairProbability: null, sourcesAtLine: 2, noNumberReason: 'too few at one line' } },
+    ]);
+  });
+});
+
 describe('OddsHub lifecycle', () => {
   it('opens a channel lazily on the first subscriber and closes it on the last unsubscribe', () => {
     const { client, channels } = makeRealtime();
