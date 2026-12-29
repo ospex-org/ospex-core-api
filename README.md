@@ -31,7 +31,7 @@ Live on Polygon mainnet. The API surface today:
 - `GET /v1/games/:gameId/odds` — current upstream reference odds for one game, by its `gameId`, in the same per-market shapes as `GET /v1/contests/:contestId/odds`.
 - `GET /v1/teams/aliases?sport=` — flat list of team aliases (full name / nickname / abbrev / city) joined to canonical team metadata. Consumed by `@ospex/sdk`'s resolver layer to map free-form `--side` input ("Lakers", "LAL") to a canonical team id when staking a commitment.
 - `GET /v1/contests/:contestId/odds` — current upstream reference odds for the contest's underlying game (moneyline / spread / total snapshot from `current_odds`). Per-market response shapes are explicit (no shared "line + away/home" envelope) so consumers can't misread the semantics — see "`GET /v1/contests/:contestId/odds`" below for the exact shape.
-- `GET /v1/analytics/odds-history/:contestId` — opening + current odds for analytics callers (deprecated SDK-internal use; new code should prefer `/contests/:contestId/odds` for current-state reads).
+- `GET /v1/analytics/odds-history/:contestId` — each market's first and standing number, and how far its line moved (deprecated SDK-internal use; new code should prefer `/contests/:contestId/odds` for current-state reads). It serves only numbers made from several bookmakers' prices: a market without one is left out.
 - `DELETE /v1/commitments/:hash` — EIP-712 signed off-chain cancel; hides the maker's commitment from the public book. **Authoritative cancel is still on-chain** — see [`docs/CANCEL_FLOW.md`](./docs/CANCEL_FLOW.md).
 - **Cursor recovery:** `?since=<cursor>` recovery mode on `GET /v1/commitments`, `/v1/speculations`, `/v1/contests`; bare `GET /v1/positions` (recovery) alongside the address-scoped snapshot; `GET /v1/fills` (append-only fill events). See "Cursor recovery reads" below.
 - **SSE streams:** `GET /v1/stream/{commitments,positions,fills,speculations,contests}` — live deltas + cursor catch-up + resync over Server-Sent Events. See "SSE streams" below.
@@ -262,11 +262,14 @@ Response shape:
   "jsonoddsId": "jo-abc-123",  // null when contest has no upstream linkage
   "odds": {
     "moneyline": { "market": "moneyline", "awayOddsAmerican": 145, "homeOddsAmerican": -180,
-                   "upstreamLastUpdated": "...", "pollCapturedAt": "...", "changedAt": "..." } | null,
+                   "upstreamLastUpdated": "...", "pollCapturedAt": "...", "changedAt": "...",
+                   "blend": { "awayFairProbability": 0.3826530612, "homeFairProbability": 0.6173469388,
+                              "awayMarketProbability": 0.4081632653, "homeMarketProbability": 0.6428571429,
+                              "sourcesAtLine": 5, "sourcesCounted": 3, "noNumberReason": null } | null } | null,
     "spread":    { "market": "spread", "awayLine": 3.5, "homeLine": -3.5,
-                   "awayOddsAmerican": -110, "homeOddsAmerican": -110, ...timestamps } | null,
+                   "awayOddsAmerican": -110, "homeOddsAmerican": -110, ...timestamps, "blend": ... } | null,
     "total":     { "market": "total", "line": 8.5,
-                   "overOddsAmerican": -105, "underOddsAmerican": -115, ...timestamps } | null
+                   "overOddsAmerican": -105, "underOddsAmerican": -115, ...timestamps, "blend": ... } | null
   }
 }
 ```
@@ -276,6 +279,12 @@ Response shape:
 - **moneyline** carries `awayOddsAmerican` / `homeOddsAmerican` only. No `line` field — moneyline is line-less.
 - **spread** carries both `awayLine` and `homeLine` — they're always negations of each other (`awayLine = -homeLine`). No generic un-labelled `line` field, because the writer's raw `current_odds.line` column stores the *home* team's spread (negative if home favored), and a single un-labelled value would let callers misalign with `/v1/contests/:contestId` (which exposes both `awayLine` and `homeLine` on each speculation row) or `/v1/analytics/odds-history`.
 - **total** carries `line` (over/under threshold, perspective-neutral) and `overOddsAmerican` / `underOddsAmerican`. The writer's storage convention (Over → `away_odds_american`, Under → `home_odds_american`) is hidden — consumers don't see away/home naming on total markets.
+- **`blend`**, on every market, says how a number made from several bookmakers' prices was made. It is `null` on a number that is not made that way.
+  - `awayFairProbability` / `homeFairProbability`: the chance of each side without margin, to ten decimals. The two add to 1.
+  - `awayMarketProbability` / `homeMarketProbability`: the same with the bookmakers' mean margin on it, half on each side. The American price is this one, rounded toward the bettor's worse price.
+  - `sourcesAtLine`: how many bookmakers show the number. `sourcesCounted`: how many of them are in the mean; from four up, the highest and the lowest are left out.
+  - `noNumberReason`: why the market has no number, or `null` where it has one. A market without a number has no line, no price and no probability.
+  - A total names its sides `over` and `under` (`overFairProbability`, and so on).
 
 **Status codes**:
 
@@ -834,14 +843,14 @@ Operational notes:
 
 Events:
 - `event: snapshot` — `data: { contestId, market, odds }` where `odds` is the current per-market shape (same shapes as `GET /v1/contests/:contestId/odds` — moneyline / spread / total) or `null` when the writer hasn't populated that market (or the contest has no upstream linkage). It is the baseline you're live from, and is re-sent on recovery. **The server never emits a `change`/`refresh` before a `snapshot`** — if the baseline read fails it retries (staying behind a `degraded`) rather than streaming deltas without a baseline.
-- `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced).
+- `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced). In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A change can come with no new fetch: then `pollCapturedAt` stays as it was, and `changedAt` is later. A count that moves alone comes with the next `refresh`.
 - `event: refresh` — `data: { contestId, market, odds }`. The writer re-polled and saw no price change (liveness). Usually you only care about `change`.
 - `event: degraded` — `data: { reason }`. The internal source is behind/unavailable; updates are paused. It can arrive **before** any snapshot (the source was down at connect — you get no baseline until it recovers) or after (the source dropped). The connection stays open; on recovery the server sends a fresh `snapshot` (which fully resyncs, since odds is latest-state) and resumes live.
 - `: hb` comment heartbeats (~20s).
 
 Apply semantics:
 - **No cursor** — there's no `id:` on these events; don't try to resume with `Last-Event-ID`. On any disconnect, just reconnect; the new connection re-snapshots.
-- **Latest-state convergence** — the server only emits a delta whose `pollCapturedAt` is strictly newer than the last one emitted for this stream, so duplicates and out-of-order delivery are already filtered. Treat each `change`/`refresh`/`snapshot` as the current value for `(contestId, market)`.
+- **Latest-state convergence** — the server only emits a delta that is newer than the last row emitted for this stream, so duplicates and out-of-order delivery are already filtered. Newer goes by `changedAt`, and between rows of one change by `pollCapturedAt`. Do not filter by `pollCapturedAt` alone: a change can have the one you already hold, or an earlier one. Treat each `change`/`refresh`/`snapshot` as the current value for `(contestId, market)`.
 - Unknown `market` (or non-numeric `contestId`) → `400`; unknown contest → `404`; both *before* the stream opens.
 - Same gzip exemption and concurrent-connection cap as the protocol streams (shared budget; `429` when full).
 - **Graceful shutdown.** On `SIGTERM`/`SIGINT` the server ends the stream with a final `: server_shutdown` comment (no event — odds is latest-state, so there's no protocol `resync`) then closes. Reconnect re-snapshots as usual.

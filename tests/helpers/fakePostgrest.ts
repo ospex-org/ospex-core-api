@@ -109,6 +109,8 @@ export function applyFilters(rows: readonly unknown[], params: URLSearchParams):
       out = out.filter((r) => set.has(String(read(r))));
     } else if (op === 'is') {
       out = out.filter((r) => (value === 'null' ? read(r) === null : String(read(r)) === value));
+    } else if (op === 'not' && value === 'is.null') {
+      out = out.filter((r) => read(r) !== null);
     }
   }
   return out;

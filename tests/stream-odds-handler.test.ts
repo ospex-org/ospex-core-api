@@ -1,13 +1,16 @@
 /**
  * Odds SSE connect-handler tests: param/contest guards, onActive-driven
- * snapshot (no pre-readiness eager snapshot), the monotonic poll_captured_at
- * watermark, coalesced buffering, the snapshot-first contract on query failure,
- * degraded/recovery passthrough, and disconnect cleanup. A hoisted Supabase
- * double serves the contest-resolve + snapshot reads; an injected fake OddsHub
- * lets the test drive readiness/live callbacks.
+ * snapshot (no pre-readiness eager snapshot), the order of rows by their fetch
+ * and change times, coalesced buffering, the snapshot-first contract on query
+ * failure, degraded/recovery passthrough, and disconnect cleanup. A hoisted
+ * Supabase double serves the contest-resolve + snapshot reads; an injected fake
+ * OddsHub lets the test drive readiness/live callbacks. The cases of changes
+ * with no new fetch run the real OddsHub on a stand-in channel, so they go from
+ * the table's event to the frames that the client reads.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OddsHub, OddsSubscriber, OddsSubscriberCallbacks } from '../src/v1/stream/oddsHub.js';
 import type { MarketOdds, OddsMarket } from '../src/v1/utils/odds.js';
 
@@ -45,7 +48,7 @@ vi.mock('../src/lib/supabase.js', () => ({ getSupabase: sbMock.getSupabase }));
 vi.mock('../src/lib/env.js', () => ({ loadConfig: () => ({ network: 'polygon', chainId: 137 }) }));
 
 const { getOddsStreamHandler } = await import('../src/v1/stream/oddsHandler.js');
-const { __setOddsHubForTest } = await import('../src/v1/stream/oddsHub.js');
+const { OddsHub: RealOddsHub, __setOddsHubForTest } = await import('../src/v1/stream/oddsHub.js');
 const { __resetConnections, acquire, closeAllStreams, connectionStats } = await import('../src/v1/stream/connections.js');
 
 interface FakeHub {
@@ -197,6 +200,7 @@ function spreadOdds(o: Partial<MarketOdds> = {}): MarketOdds {
     upstreamLastUpdated: T1,
     pollCapturedAt: T1,
     changedAt: T1,
+    blend: null,
     ...o,
   } as MarketOdds;
 }
@@ -533,5 +537,162 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     expect(res.writableEnded).toBe(true);
     expect(fake.unsub).toHaveBeenCalledTimes(1);
     expect(connectionStats().total).toBe(0);
+  });
+});
+
+describe('GET /v1/stream/odds and changes with no new fetch', () => {
+  const FETCHED = '2026-05-20T12:10:00.000Z';
+  const NEXT_FETCH = '2026-05-20T12:15:00.000Z';
+  const AN_EARLIER_FETCH = '2026-05-20T12:05:00.000Z';
+  const NO_NUMBER = {
+    line: null,
+    away_odds_american: null,
+    home_odds_american: null,
+    away_p_novig: null,
+    home_p_novig: null,
+    away_p_market: null,
+    home_p_market: null,
+    sources_at_line: 2,
+    sources_counted: 0,
+    no_number_reason: 'too few at one line',
+  };
+  type Row = Record<string, unknown>;
+
+  /** A row whose number changed so many seconds after the fetch. */
+  const changedAfter = (seconds: number, o: Row = {}): Row =>
+    oddsRow({
+      network: 'polygon',
+      source: 'ospex_blend',
+      away_p_novig: 0.5,
+      home_p_novig: 0.5,
+      away_p_market: 0.5238095238,
+      home_p_market: 0.5238095238,
+      sources_at_line: 5,
+      sources_counted: 3,
+      no_number_reason: null,
+      poll_captured_at: FETCHED,
+      changed_at: new Date(Date.parse(FETCHED) + seconds * 1_000).toISOString(),
+      ...o,
+    });
+  const [FIRST, MOVED, GONE, BACK] = [
+    changedAfter(1),
+    changedAfter(2, { away_p_novig: 0.4999, home_p_novig: 0.5001 }),
+    changedAfter(3, NO_NUMBER),
+    changedAfter(4, { away_odds_american: -115 }),
+  ];
+
+  /** The stream of a client on the real hub: the table's events go in, and the frames after the first snapshot come out. */
+  async function open(baseline: Row | null): Promise<{ update: (from: Row, to: Row) => void; ready: () => void; sent: () => unknown[] }> {
+    let onEvent: (payload: unknown) => void = () => undefined;
+    let onStatus: (status: string) => void = () => undefined;
+    const channel = {
+      on: (_event: string, _filter: unknown, listener: typeof onEvent) => {
+        onEvent = listener;
+        return channel;
+      },
+      subscribe: (listener: typeof onStatus) => {
+        onStatus = listener;
+        return channel;
+      },
+    };
+    const client = { channel: () => channel, removeChannel: async () => 'ok' } as unknown as SupabaseClient;
+    __setOddsHubForTest(new RealOddsHub({ getClient: () => client, getNetwork: () => 'polygon' }));
+    sbMock.state.contest = { data: { jsonodds_id: 'jo-1' }, error: null };
+    sbMock.state.odds = { data: baseline, error: null };
+    const res = makeRes();
+    await getOddsStreamHandler(makeReq({ contestId: '1', market: 'spread' }), res as unknown as Response);
+    return {
+      update: (from, to) => onEvent({ eventType: 'UPDATE', old: from, new: to }),
+      ready: () => onStatus('SUBSCRIBED'),
+      sent: () =>
+        frames(res).flatMap(({ event, data }) => {
+          const odds = data?.['odds'] as { awayOddsAmerican: number | null; blend: { awayFairProbability: number | null; noNumberReason: string | null } } | null;
+          return event === undefined ? [] : [[event, odds && [odds.awayOddsAmerican, odds.blend.awayFairProbability, odds.blend.noNumberReason]]];
+        }),
+    };
+  }
+  const SEEN = {
+    first: ['snapshot', [-110, 0.5, null]],
+    moved: ['change', [-110, 0.4999, null]],
+    gone: ['change', [null, null, 'too few at one line']],
+    back: ['change', [-115, 0.5, null]],
+  };
+
+  it('sends a chance that moves, a number that goes and one that comes back, and no row again that is late or sent', async () => {
+    const stream = await open(FIRST);
+    stream.ready();
+    await flush();
+    const path = [FIRST, MOVED, GONE, BACK] as const;
+    const wanted = [SEEN.first, SEEN.moved, SEEN.gone, SEEN.back];
+    for (let at = 1; at < path.length; at += 1) {
+      stream.update(path[at - 1]!, path[at]!);
+      expect(stream.sent()).toEqual(wanted.slice(0, at + 1));
+      for (let late = 1; late <= at; late += 1) stream.update(path[late - 1]!, path[late]!);
+      stream.update(GONE, FIRST);
+      expect(stream.sent()).toEqual(wanted.slice(0, at + 1));
+    }
+  });
+
+  it('goes on with the next fetch: the same number is a refresh, and another one is a change', async () => {
+    const stream = await open(FIRST);
+    stream.ready();
+    await flush();
+    stream.update(FIRST, GONE);
+    const again = { ...GONE, poll_captured_at: NEXT_FETCH };
+    stream.update(GONE, again);
+    stream.update(again, { ...BACK, poll_captured_at: NEXT_FETCH });
+    expect(stream.sent()).toEqual([SEEN.first, SEEN.gone, ['refresh', SEEN.gone[1]], SEEN.back]);
+  });
+
+  it('goes by the change first: one from an earlier fetch is sent, and an older one is not, whatever its fetch', async () => {
+    const stream = await open(FIRST);
+    stream.ready();
+    await flush();
+    const back = { ...BACK, poll_captured_at: AN_EARLIER_FETCH };
+    stream.update(FIRST, back);
+    stream.update(FIRST, MOVED);
+    stream.update(MOVED, { ...GONE, poll_captured_at: NEXT_FETCH });
+    expect(stream.sent()).toEqual([SEEN.first, SEEN.back]);
+    stream.update(back, BACK);
+    expect(stream.sent()).toEqual([SEEN.first, SEEN.back, ['refresh', SEEN.back[1]]]);
+  });
+
+  const DURING_THE_FIRST_READ: Array<[name: string, baseline: Row, events: Array<[Row, Row]>, wanted: unknown[]]> = [
+    ['the newest of the changes that arrive during the first read', FIRST, [[FIRST, MOVED], [MOVED, GONE]], [SEEN.first, SEEN.gone]],
+    ['the newest of them, though a late one arrives after it', FIRST, [[MOVED, GONE], [FIRST, MOVED]], [SEEN.first, SEEN.gone]],
+    ['the newest as a change, though the first read has the late one', MOVED, [[MOVED, GONE], [FIRST, MOVED]], [['snapshot', SEEN.moved[1]], SEEN.gone]],
+    ['nothing after a first read that has the newest', GONE, [[FIRST, MOVED], [MOVED, GONE]], [['snapshot', SEEN.gone[1]]]],
+    [
+      'the newest change, though an older one of a later fetch arrives after it',
+      FIRST,
+      [[MOVED, GONE], [FIRST, { ...MOVED, poll_captured_at: NEXT_FETCH }]],
+      [SEEN.first, SEEN.gone],
+    ],
+    [
+      'nothing after a first read that has the newest change, though an older one has a later fetch',
+      GONE,
+      [[FIRST, { ...MOVED, poll_captured_at: NEXT_FETCH }]],
+      [['snapshot', SEEN.gone[1]]],
+    ],
+    [
+      'a refresh where the first read has the change and the next fetch finds the same',
+      GONE,
+      [[MOVED, GONE], [GONE, { ...GONE, poll_captured_at: NEXT_FETCH }]],
+      [['snapshot', SEEN.gone[1]], ['refresh', SEEN.gone[1]]],
+    ],
+  ];
+  it.each(DURING_THE_FIRST_READ)('sends %s', async (_name, baseline, events, wanted) => {
+    let release: () => void = () => undefined;
+    sbMock.state.oddsGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stream = await open(baseline);
+    stream.ready();
+    await flush();
+    for (const [from, to] of events) stream.update(from, to);
+    expect(stream.sent()).toEqual([]);
+    release();
+    await flush();
+    expect(stream.sent()).toEqual(wanted);
   });
 });

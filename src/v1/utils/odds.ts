@@ -23,6 +23,9 @@
  *     home_odds_american; consumers see over/under names, never the storage
  *     convention.
  *
+ * Each shape has a `blend`: how the number was made, where it is a blend of
+ * several bookmakers' prices, and null where it is not. It names no bookmaker.
+ *
  * None of these shapes carry the game's id. That id is public: it is the
  * `gameId` that `/v1/games` serves, and the key of `GET /v1/games/:gameId/odds`.
  * The contest route resolves it server-side from the Ospex `contestId`.
@@ -41,7 +44,8 @@ export function isOddsMarket(value: string): value is OddsMarket {
  * Provenance timestamps shared by every market shape:
  *   - upstreamLastUpdated — when the upstream provider's row last moved
  *   - pollCapturedAt      — when the writer last re-fetched the upstream row
- *   - changedAt           — when any tracked price column last changed
+ *   - changedAt           — when any tracked price column last changed; later with
+ *                           each change, also with one that has no new fetch
  */
 export interface OddsTimestamps {
   upstreamLastUpdated: string;
@@ -49,10 +53,45 @@ export interface OddsTimestamps {
   changedAt: string;
 }
 
+/** The `source` of a row whose number is made from several bookmakers' prices. */
+export const BLEND_SOURCE = 'ospex_blend';
+
+/** What every blend says of itself, whatever its market. */
+export interface BlendFacts {
+  /** How many bookmakers show the market's number. */
+  sourcesAtLine: number | null;
+  /** How many of them are in the mean. */
+  sourcesCounted: number | null;
+  /** Why the market has no number; null where it has one. */
+  noNumberReason: string | null;
+}
+
+/**
+ * The blend of a moneyline or a spread. A fair probability is the chance without
+ * margin, and the two sides add to 1. A market probability has the mean margin on
+ * it: the American price is this one, rounded toward the bettor's worse price.
+ * Each is exact to ten decimals, and null where the market has no number.
+ */
+export interface TeamBlend extends BlendFacts {
+  awayFairProbability: number | null;
+  homeFairProbability: number | null;
+  awayMarketProbability: number | null;
+  homeMarketProbability: number | null;
+}
+
+/** The blend of a total: as {@link TeamBlend}, by over and under. */
+export interface TotalBlend extends BlendFacts {
+  overFairProbability: number | null;
+  underFairProbability: number | null;
+  overMarketProbability: number | null;
+  underMarketProbability: number | null;
+}
+
 export interface MoneylineOdds extends OddsTimestamps {
   market: 'moneyline';
   awayOddsAmerican: number | null;
   homeOddsAmerican: number | null;
+  blend: TeamBlend | null;
 }
 
 export interface SpreadOdds extends OddsTimestamps {
@@ -63,6 +102,7 @@ export interface SpreadOdds extends OddsTimestamps {
   homeLine: number | null;
   awayOddsAmerican: number | null;
   homeOddsAmerican: number | null;
+  blend: TeamBlend | null;
 }
 
 export interface TotalOdds extends OddsTimestamps {
@@ -71,21 +111,50 @@ export interface TotalOdds extends OddsTimestamps {
   line: number | null;
   overOddsAmerican: number | null;
   underOddsAmerican: number | null;
+  blend: TotalBlend | null;
 }
 
 export type MarketOdds = MoneylineOdds | SpreadOdds | TotalOdds;
 
 /** Just the columns `rowToMarketOdds` reads — satisfied by both a full
  * Realtime row and a snapshot SELECT that omits network/jsonodds_id. */
-export type MarketOddsRow = Pick<
-  CurrentOddsRow,
-  'market' | 'line' | 'away_odds_american' | 'home_odds_american' | 'upstream_last_updated' | 'poll_captured_at' | 'changed_at'
->;
+export type MarketOddsRow = Omit<CurrentOddsRow, 'network' | 'jsonodds_id'>;
 
 /** SELECT list for a `current_odds` snapshot read. Includes `jsonodds_id`
  * (filter/debug only — the mapper never copies it into the public shape). */
 export const CURRENT_ODDS_COLUMNS =
-  'jsonodds_id, market, line, away_odds_american, home_odds_american, upstream_last_updated, poll_captured_at, changed_at';
+  'jsonodds_id, market, line, away_odds_american, home_odds_american, upstream_last_updated, poll_captured_at, changed_at, source, away_p_novig, home_p_novig, away_p_market, home_p_market, sources_at_line, sources_counted, no_number_reason';
+
+function blendFacts(row: MarketOddsRow): BlendFacts | null {
+  if (row.source !== BLEND_SOURCE) return null;
+  return { sourcesAtLine: row.sources_at_line, sourcesCounted: row.sources_counted, noNumberReason: row.no_number_reason };
+}
+
+function teamBlend(row: MarketOddsRow): TeamBlend | null {
+  const facts = blendFacts(row);
+  return (
+    facts && {
+      awayFairProbability: row.away_p_novig,
+      homeFairProbability: row.home_p_novig,
+      awayMarketProbability: row.away_p_market,
+      homeMarketProbability: row.home_p_market,
+      ...facts,
+    }
+  );
+}
+
+function totalBlend(row: MarketOddsRow): TotalBlend | null {
+  const facts = blendFacts(row);
+  return (
+    facts && {
+      overFairProbability: row.away_p_novig,
+      underFairProbability: row.home_p_novig,
+      overMarketProbability: row.away_p_market,
+      underMarketProbability: row.home_p_market,
+      ...facts,
+    }
+  );
+}
 
 /** Map a raw `current_odds` row to its market-specific public shape. Returns
  * null for an unrecognized market (the table has a CHECK constraint, so this
@@ -102,6 +171,7 @@ export function rowToMarketOdds(row: MarketOddsRow): MarketOdds | null {
       market: 'moneyline',
       awayOddsAmerican: row.away_odds_american,
       homeOddsAmerican: row.home_odds_american,
+      blend: teamBlend(row),
     };
   }
   if (row.market === 'spread') {
@@ -113,6 +183,7 @@ export function rowToMarketOdds(row: MarketOddsRow): MarketOdds | null {
       homeLine,
       awayOddsAmerican: row.away_odds_american,
       homeOddsAmerican: row.home_odds_american,
+      blend: teamBlend(row),
     };
   }
   if (row.market === 'total') {
@@ -122,6 +193,7 @@ export function rowToMarketOdds(row: MarketOddsRow): MarketOdds | null {
       line: row.line,
       overOddsAmerican: row.away_odds_american,
       underOddsAmerican: row.home_odds_american,
+      blend: totalBlend(row),
     };
   }
   return null;
