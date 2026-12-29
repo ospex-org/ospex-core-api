@@ -135,10 +135,10 @@ describe('GET /v1/analytics/odds-history/:contestId', () => {
     ]);
   });
 
-  it('leaves out a standing market that has no number, and keeps its first one', async () => {
+  it('leaves out each standing market that has no number, and keeps the first one', async () => {
     const { body } = await ask({
       odds_history: [first('12:00', 'total', null, null, null), first('13:00', 'total', 6, -112, -108)],
-      current_odds: [standing('18:00', 'total', null, null, null)],
+      current_odds: ['moneyline', 'spread', 'total'].map((market) => standing('18:00', market, null, null, null)),
     });
     expect(body).toMatchObject({
       opener: { capturedAt: at('13:00'), total: { line: 6, overOdds: 1.89285, underOdds: 1.92592 } },
