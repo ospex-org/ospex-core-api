@@ -843,14 +843,14 @@ Operational notes:
 
 Events:
 - `event: snapshot` — `data: { contestId, market, odds }` where `odds` is the current per-market shape (same shapes as `GET /v1/contests/:contestId/odds` — moneyline / spread / total) or `null` when the writer hasn't populated that market (or the contest has no upstream linkage). It is the baseline you're live from, and is re-sent on recovery. **The server never emits a `change`/`refresh` before a `snapshot`** — if the baseline read fails it retries (staying behind a `degraded`) rather than streaming deltas without a baseline.
-- `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced). In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A count that moves alone comes with the next `refresh`.
+- `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced). In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A change can come with no new fetch: then `pollCapturedAt` stays as it was, and `changedAt` is later. A count that moves alone comes with the next `refresh`.
 - `event: refresh` — `data: { contestId, market, odds }`. The writer re-polled and saw no price change (liveness). Usually you only care about `change`.
 - `event: degraded` — `data: { reason }`. The internal source is behind/unavailable; updates are paused. It can arrive **before** any snapshot (the source was down at connect — you get no baseline until it recovers) or after (the source dropped). The connection stays open; on recovery the server sends a fresh `snapshot` (which fully resyncs, since odds is latest-state) and resumes live.
 - `: hb` comment heartbeats (~20s).
 
 Apply semantics:
 - **No cursor** — there's no `id:` on these events; don't try to resume with `Last-Event-ID`. On any disconnect, just reconnect; the new connection re-snapshots.
-- **Latest-state convergence** — the server only emits a delta whose `pollCapturedAt` is strictly newer than the last one emitted for this stream, so duplicates and out-of-order delivery are already filtered. Treat each `change`/`refresh`/`snapshot` as the current value for `(contestId, market)`.
+- **Latest-state convergence** — the server only emits a delta that is newer than the last row emitted for this stream, so duplicates and out-of-order delivery are already filtered. Newer goes by `changedAt`, and between rows of one change by `pollCapturedAt`. Do not filter by `pollCapturedAt` alone: a change can have the one you already hold, or an earlier one. Treat each `change`/`refresh`/`snapshot` as the current value for `(contestId, market)`.
 - Unknown `market` (or non-numeric `contestId`) → `400`; unknown contest → `404`; both *before* the stream opens.
 - Same gzip exemption and concurrent-connection cap as the protocol streams (shared budget; `429` when full).
 - **Graceful shutdown.** On `SIGTERM`/`SIGINT` the server ends the stream with a final `: server_shutdown` comment (no event — odds is latest-state, so there's no protocol `resync`) then closes. Reconnect re-snapshots as usual.

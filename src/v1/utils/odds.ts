@@ -44,7 +44,8 @@ export function isOddsMarket(value: string): value is OddsMarket {
  * Provenance timestamps shared by every market shape:
  *   - upstreamLastUpdated — when the upstream provider's row last moved
  *   - pollCapturedAt      — when the writer last re-fetched the upstream row
- *   - changedAt           — when any tracked price column last changed
+ *   - changedAt           — when any tracked price column last changed; later with
+ *                           each change, also with one that has no new fetch
  */
 export interface OddsTimestamps {
   upstreamLastUpdated: string;

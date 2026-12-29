@@ -23,10 +23,13 @@
  * then; live deltas that arrive while the snapshot query is in flight are
  * buffered (coalesced) and flushed after.
  *
- * Convergence/dedup is a monotonic `poll_captured_at` watermark (the writer
- * advances it every poll): a delta is emitted only when strictly newer than the
- * last emitted for this (contestId, market). The buffer holds at most one
- * (coalesced latest) delta — odds is latest-state and single-market, so an
+ * Convergence/dedup is a watermark of two times: a delta is emitted only when it
+ * is newer than the last row emitted for this (contestId, market). Newer goes by
+ * `changed_at`, when the row's number changed, and between rows of one change by
+ * `poll_captured_at`, when it was fetched. The fetch time alone is not enough: a
+ * number can change, go or come back with no new fetch. The writer gives each
+ * change of a row a `changed_at` later than the row had. The buffer holds at most
+ * one (coalesced latest) delta — odds is latest-state and single-market, so an
  * older buffered delta is always superseded — keeping per-connection memory
  * bounded even if a snapshot read stalls during active updates.
  */
@@ -52,6 +55,27 @@ import { initSse, writeComment, writeEvent } from './sse.js';
 const SNAPSHOT_RETRY_MS = 2_000;
 
 type LiveKind = 'change' | 'refresh';
+
+/** When a row's number last changed and when the row was fetched, each in milliseconds. */
+interface RowTimes {
+  changed: number;
+  fetched: number;
+}
+
+const BEFORE_ANY_ROW: RowTimes = { changed: Number.NEGATIVE_INFINITY, fetched: Number.NEGATIVE_INFINITY };
+
+function timesOf(odds: MarketOdds): RowTimes {
+  return { changed: Date.parse(odds.changedAt), fetched: Date.parse(odds.pollCapturedAt) };
+}
+
+/** Whether a row is the newest one again or an older one: by its change, and between rows of one change by its fetch. */
+function isLate(row: RowTimes, newest: RowTimes): boolean {
+  return row.changed < newest.changed || (row.changed === newest.changed && row.fetched <= newest.fetched);
+}
+
+function newerOf(newest: RowTimes, row: RowTimes): RowTimes {
+  return isLate(row, newest) ? newest : row;
+}
 
 export async function getOddsStreamHandler(req: Request, res: Response): Promise<void> {
   const contestId = String(req.query.contestId ?? '');
@@ -140,14 +164,14 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   let snapshotInFlight = false;
   let needsResnapshot = false;
   let clientDegraded = false; // told the client it's behind (deduped); gates delivery
-  let lastPollMs: number | undefined; // watermark = last emitted poll_captured_at (ms)
+  let emitted = BEFORE_ANY_ROW; // watermark = the times of the newest row emitted
   // Coalesced live buffer (≤1 slot): the newest odds seen while not deliverable,
-  // plus the newest poll_captured_at among *change* rows — so the kind is decided
-  // against the snapshot watermark at flush time, not eagerly (a stale buffered
-  // change must not taint a newer refresh).
+  // plus the times of the newest *change* row — so the kind is decided against
+  // the snapshot watermark at flush time, not eagerly (a stale buffered change
+  // must not taint a newer refresh).
   let bufferedOdds: MarketOdds | undefined;
-  let bufferedPollMs = Number.NEGATIVE_INFINITY;
-  let bufferedChangePollMs = Number.NEGATIVE_INFINITY;
+  let buffered = BEFORE_ANY_ROW;
+  let bufferedChange = BEFORE_ANY_ROW;
 
   const shedIfSlow = makeShedIfSlow(res, (pending) =>
     logger.warn({ contestId, market, pending }, 'odds stream: shedding slow client (backpressure)'),
@@ -159,29 +183,26 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     writeEvent(res, 'degraded', { reason });
   };
 
-  // Emit a live delta iff it's strictly newer (by poll_captured_at) than the
-  // last thing we emitted — the convergence + dedup guard.
+  // Emit a live delta iff it's newer than the last thing we emitted — the
+  // convergence + dedup guard.
   const emitLive = (kind: LiveKind, odds: MarketOdds): void => {
-    const ms = Date.parse(odds.pollCapturedAt);
-    if (Number.isFinite(ms)) {
-      if (lastPollMs !== undefined && ms <= lastPollMs) return; // stale / duplicate
-      lastPollMs = ms;
-    }
+    const times = timesOf(odds);
+    if (isLate(times, emitted)) return;
+    emitted = times;
     writeEvent(res, kind, { contestId, market, odds });
     shedIfSlow();
   };
 
   // Coalesce into the single buffer slot: keep the newest odds, and separately
-  // track the newest poll_captured_at among change rows. The change-vs-refresh
-  // decision is deferred to flush (against the snapshot watermark).
+  // track the times of the newest change row. The change-vs-refresh decision is
+  // deferred to flush (against the snapshot watermark).
   const bufferDelta = (kind: LiveKind, odds: MarketOdds): void => {
-    const ms = Date.parse(odds.pollCapturedAt);
-    const pollMs = Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
-    if (bufferedOdds === undefined || pollMs >= bufferedPollMs) {
+    const times = timesOf(odds);
+    if (bufferedOdds === undefined || !isLate(times, buffered)) {
       bufferedOdds = odds;
-      bufferedPollMs = pollMs;
+      buffered = times;
     }
-    if (kind === 'change' && pollMs > bufferedChangePollMs) bufferedChangePollMs = pollMs;
+    if (kind === 'change') bufferedChange = newerOf(bufferedChange, times);
   };
 
   // Invariant: a live delta is emitted ONLY across a valid baseline — a
@@ -196,15 +217,14 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
 
   const flushPending = (): void => {
     const odds = bufferedOdds;
-    const changePollMs = bufferedChangePollMs;
+    const change = bufferedChange;
     bufferedOdds = undefined;
-    bufferedPollMs = Number.NEGATIVE_INFINITY;
-    bufferedChangePollMs = Number.NEGATIVE_INFINITY;
+    buffered = BEFORE_ANY_ROW;
+    bufferedChange = BEFORE_ANY_ROW;
     if (odds === undefined) return;
     // It's a genuine change only if a change row landed *after* the baseline we
     // just took; otherwise it's a refresh (and emitLive drops it if not newer).
-    const watermark = lastPollMs ?? Number.NEGATIVE_INFINITY;
-    const kind: LiveKind = changePollMs > watermark ? 'change' : 'refresh';
+    const kind: LiveKind = isLate(change, emitted) ? 'refresh' : 'change';
     emitLive(kind, odds);
   };
 
@@ -251,10 +271,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
           // NOT reset it — otherwise flushPending would treat a buffered older
           // row as newer than the (reset) watermark and resurrect it, breaking
           // the latest-state contract.
-          const ms = odds ? Date.parse(odds.pollCapturedAt) : NaN;
-          if (Number.isFinite(ms)) {
-            lastPollMs = lastPollMs === undefined ? ms : Math.max(lastPollMs, ms);
-          }
+          if (odds) emitted = newerOf(emitted, timesOf(odds));
           writeEvent(res, 'snapshot', { contestId, market, odds: odds ?? null });
           shedIfSlow();
           live = true;
