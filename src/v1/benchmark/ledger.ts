@@ -101,7 +101,9 @@
 import type { Request, Response } from 'express';
 import { loadConfig } from '../../lib/env.js';
 import { getSupabase } from '../../lib/supabase.js';
+import { CLOSING_LINES } from '../../lib/tables.js';
 import type { ApiError } from '../../middleware/errorHandler.js';
+import { closingOf, GRADE_METHODOLOGY, readBlendedCloses, type BlendedCloses } from './closing.js';
 import {
   BENCHMARK,
   ProjectionIntegrityError,
@@ -211,13 +213,12 @@ const PAGE_SELECT = [
  * defects arrived by copying this logic out of an adjacent handler, so the third
  * endpoint to need it calls the same function instead of carrying a third copy.
  */
-function toRow(row: LedgerPageRow): Record<string, unknown> {
+function toRow(row: LedgerPageRow, closes: BlendedCloses): Record<string, unknown> {
   const american = decimalToAmerican(row.pick_price_decimal);
   const away = { name: row.away_team_name, abbreviation: row.away_team_abbreviation };
   const home = { name: row.home_team_name, abbreviation: row.home_team_abbreviation };
   const side = resolveSelectionSide(row.selection, away, home);
   const pickLine = sidedLine(row.market, row.line);
-  const closingLine = sidedLine(row.market, row.closing_line);
 
   return {
     participantId: row.participant_id,
@@ -244,15 +245,7 @@ function toRow(row: LedgerPageRow): Record<string, unknown> {
     homeLine: pickLine.homeLine,
     priceDecimal: row.pick_price_decimal,
     priceAmerican: american,
-    closing: {
-      line: closingLine.line,
-      awayLine: closingLine.awayLine,
-      homeLine: closingLine.homeLine,
-      priceDecimal: row.closing_price_decimal,
-      priceAmerican: decimalToAmerican(row.closing_price_decimal),
-      capturedAt: row.closing_captured_at,
-      ready: row.closing_captured_at !== null,
-    },
+    closing: closingOf(row, closes),
     clv: {
       pct: row.clv_pct,
       marginAdjustedPct: row.margin_adjusted_clv_pct,
@@ -290,6 +283,7 @@ function emptyPage(
     page: { limit, returned: 0, nextAfter: null, hasMore: false },
     count: { exact: count },
     axisScale: { min: 1, max: 5 },
+    methodology: GRADE_METHODOLOGY,
     rows: [],
   };
 }
@@ -530,6 +524,12 @@ export async function getBenchmarkLedgerHandler(req: Request, res: Response): Pr
       exact = countRes.count;
     }
 
+    const blended = await readBlendedCloses(sb, config.network, served);
+    if ('error' in blended) {
+      respondToQueryError(res, blended.error, CLOSING_LINES);
+      return;
+    }
+
     const last = served.length > 0 ? served[served.length - 1] : undefined;
     res.status(200).json({
       network: config.network,
@@ -545,7 +545,8 @@ export async function getBenchmarkLedgerHandler(req: Request, res: Response): Pr
       },
       count: { exact },
       axisScale: { min: 1, max: 5 },
-      rows: served.map(toRow),
+      methodology: GRADE_METHODOLOGY,
+      rows: served.map((row) => toRow(row, blended.closes)),
     });
   } catch (err: unknown) {
     if (respondProjectionFault(res, err)) return;

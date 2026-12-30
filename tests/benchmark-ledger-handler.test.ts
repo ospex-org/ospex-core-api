@@ -100,6 +100,17 @@ function row(over: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
+/** The close that a row of the ledger copied, made from several bookmakers' prices. */
+function blendedClose(of: Record<string, unknown>): Record<string, unknown> {
+  return {
+    network: of.network,
+    jsonodds_id: of.game_id,
+    market: of.market,
+    source: 'ospex_blend',
+    value_captured_at: of.closing_captured_at,
+  };
+}
+
 /**
  * Twelve rows with DISTINCT, non-contiguous decision ids.
  *
@@ -155,6 +166,7 @@ async function call(
   const fake = await startFakePostgrest((req) => {
     const forced = override?.(req);
     if (forced !== undefined) return forced;
+    if (req.path === '/rest/v1/closing_lines') return { body: applyFilters(data.map(blendedClose), req.params) };
     const filtered = applyFilters(data, req.params);
     const prefer = String(req.headers.prefer ?? '');
     if (prefer.includes('count=exact')) {

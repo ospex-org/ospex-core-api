@@ -663,6 +663,10 @@ All three answer `200`. `pick: null` rather than an object of nulls, so there is
 
 **`axes` is never fabricated.** Each of the five ratings carries its own value or its own `null`, and the whole object is `null` only when every one of them is null. A missing axis is not a zero: `axisScale` advertises 1–5, so a zero would be a value outside the scale the same payload declares. A partial vector — `valuation` set, `trend` null — is a real state the DDL permits and is served as such.
 
+**A close is served only where it is made from several bookmakers' prices.** Where it is one feed's own, `closing` has neither its line nor its prices, and `closing.noNumberReason` says why. The pick is served with its side, its own price and its grade. The same goes for a close that was taken again since the ledger was published, until the next publish. `closing.ready` says whether a close was taken.
+
+**`methodology` says how the grade in `clv` was worked**, by the kind of close, in the words of `/v1/benchmark/standings`.
+
 **Both spread numbers are side-labelled**, the pick's and the close's: each carries `awayLine` / `homeLine` with a null `line`, because both are stored as the HOME handicap and the two values differ. `digests.algorithm` names the hash so a verifier need not guess.
 
 Market-open timing (`marketOpen*` on the underlying view) is **not served here**.
@@ -701,9 +705,9 @@ Two things follow. The gate is **not** a filter — `slate_date >= …` on its o
 
 The count is opt-in because it is the part of the request whose COST clearly grows: a `participantId` scope is bounded by days of history rather than by a constant — 1,095 rows and about 27 a day.
 
-What is constant is the **number of reads** — one for a page, two when a count is asked for — regardless of how much history exists. That is not the same as constant database work, and this page does not claim it: the view ranks over the live-scoped set, so how an anchored read's own cost moves as the ledger grows is not established here. It was measured once, at the volumes in the table above. A second measurement at a materially larger history is what would settle it.
+What is constant is the **number of reads** — two for a page (its rows, and the closes of their games), three when a count is asked for — regardless of how much history exists. That is not the same as constant database work, and this page does not claim it: the view ranks over the live-scoped set, so how an anchored read's own cost moves as the ledger grows is not established here. It was measured once, at the volumes in the table above. A second measurement at a materially larger history is what would settle it.
 
-Rows carry the same distinctions and the same conventions as the detail endpoint — side-labelled spreads on both the pick and the close, never-fabricated `axes`, tri-state `heldOutOfPrimary`, a real `0` net distinct from a pending null. Not in the list, so fetch the pick for them: the write-up prose, the digests, the seal/reveal timeline, `primaryExpectation`, `runId`, and `execution.fillPriceDecimal` / `settlementTxHash` / `claimTxHash`.
+Rows carry the same distinctions and the same conventions as the detail endpoint — side-labelled spreads on both the pick and the close, a close only where it is made from several bookmakers' prices, never-fabricated `axes`, tri-state `heldOutOfPrimary`, a real `0` net distinct from a pending null. The page has the same `methodology`. Not in the list, so fetch the pick for them: the write-up prose, the digests, the seal/reveal timeline, `primaryExpectation`, `runId`, and `execution.fillPriceDecimal` / `settlementTxHash` / `claimTxHash`.
 
 #### `GET /v1/benchmark/profile/:participantId?sport=&market=&date=&scoringPolicyVersion=`
 
