@@ -19,6 +19,7 @@ import { setClock } from './helpers/clock.js';
 const T1 = '2026-05-20T12:00:00.000Z';
 const T2 = '2026-05-20T12:00:30.000Z';
 const T3 = '2026-05-20T12:01:00.000Z';
+const [LONG_AGO, BEFORE_T3] = ['2026-05-20T11:59:00.000Z', '2026-05-20T12:00:45.000Z'];
 
 // Mutable Supabase responses the handler reads via getSupabase().
 const sbMock = vi.hoisted(() => {
@@ -250,6 +251,9 @@ function oddsRow(o: Record<string, unknown> = {}): Record<string, unknown> {
 
 type Row = Record<string, unknown>;
 
+/** What an update's old row holds where the table logs the key alone. */
+const keyOf = ({ network, jsonodds_id, market }: Row): Row => ({ network, jsonodds_id, market });
+
 interface RealStream {
   res: FakeRes;
   /** One change of the table, as the channel gives it. */
@@ -363,10 +367,10 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     fake.captured?.cb.onActive();
     await flush();
 
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: T3, awayOddsAmerican: -120 }));
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: T3, changedAt: T3, awayOddsAmerican: -120 }));
     expect(frames(res).filter((f) => f.event === 'change')).toHaveLength(1);
 
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: T1 })); // older than T3 → dropped
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: T1 })); // older than T3 → dropped
     expect(frames(res).filter((f) => f.event === 'change')).toHaveLength(1);
   });
 
@@ -385,9 +389,9 @@ describe('GET /v1/stream/odds snapshot + live', () => {
 
     // Three deltas arrive while snapshotting: one stale, two newer. They must
     // coalesce to a single latest delta (bounded buffer).
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: '2026-05-20T11:59:00.000Z' }));
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: '2026-05-20T12:00:45.000Z', awayOddsAmerican: -115 }));
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: T3, awayOddsAmerican: -120 }));
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: LONG_AGO, changedAt: LONG_AGO }));
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: BEFORE_T3, changedAt: BEFORE_T3, awayOddsAmerican: -115 }));
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: T3, changedAt: T3, awayOddsAmerican: -120 }));
     expect(eventsOf(res)).not.toContain('snapshot'); // nothing emitted yet
 
     releaseGate();
@@ -440,7 +444,7 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     expect(eventsOf(res)).not.toContain('snapshot');
 
     // A delta now must NOT be emitted — there's no baseline yet (it buffers).
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: T3, awayOddsAmerican: -120 }));
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: T3, changedAt: T3, awayOddsAmerican: -120 }));
     expect(eventsOf(res)).not.toContain('change');
 
     // Recovery: the read succeeds → baseline, then the buffered delta flushes.
@@ -466,16 +470,15 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     fake.captured?.cb.onActive();
     await flush();
 
-    // A live row arrives before the recovery snapshot succeeds — it must NOT emit
-    // (the missed move during the outage might be classified only as a refresh).
-    fake.captured?.cb.onRefresh(spreadOdds({ pollCapturedAt: T3 }));
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: T3, awayOddsAmerican: -120 }));
+    // Live rows arrive before the recovery snapshot succeeds — they must NOT emit.
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: BEFORE_T3 }));
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: T3, changedAt: T3, awayOddsAmerican: -120 }));
     expect(eventsOf(res)).not.toContain('refresh');
     expect(eventsOf(res)).not.toContain('change');
     expect(frames(res).filter((f) => f.event === 'snapshot')).toHaveLength(1); // still only the initial
 
     // Recovery snapshot finally succeeds → fresh baseline, then live resumes.
-    sbMock.state.odds = { data: oddsRow({ poll_captured_at: '2026-05-20T12:01:30.000Z' }), error: null };
+    sbMock.state.odds = { data: oddsRow({ poll_captured_at: '2026-05-20T12:01:30.000Z', changed_at: T3, away_odds_american: -120 }), error: null };
     fake.captured?.cb.onActive();
     await flush();
     expect(frames(res).filter((f) => f.event === 'snapshot')).toHaveLength(2);
@@ -507,7 +510,7 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     });
     fake.captured?.cb.onActive(); // recovery — runSnapshot awaits the gate
     await flush();
-    fake.captured?.cb.onRefresh(spreadOdds({ pollCapturedAt: tNewer })); // buffers (gated)
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: tNewer })); // buffers (gated)
     fake.captured?.cb.onDegraded('channel_error'); // flap down (already degraded → no-op)
     fake.captured?.cb.onActive(); // flap up → needsResnapshot during the in-flight snapshot
 
@@ -539,8 +542,8 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     await flush();
 
     // A stale change (older than the baseline) and a newer refresh coalesce.
-    fake.captured?.cb.onChange(spreadOdds({ pollCapturedAt: T1 })); // T1 < T2 baseline → stale
-    fake.captured?.cb.onRefresh(spreadOdds({ pollCapturedAt: T3, awayOddsAmerican: -115 })); // T3 > T2
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: LONG_AGO, changedAt: LONG_AGO })); // older than the baseline → stale
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: T3, awayOddsAmerican: -115 })); // T3 > T2, and the baseline's change
 
     releaseGate();
     await flush();
@@ -573,7 +576,7 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     await flush();
 
     // A stale/duplicate live row (older than the T2 baseline) buffers while gated.
-    fake.captured?.cb.onRefresh(spreadOdds({ pollCapturedAt: T1 })); // T1 < T2
+    fake.captured?.cb.onRow(spreadOdds({ pollCapturedAt: T1 })); // T1 < T2
 
     releaseGate();
     await flush();
@@ -620,6 +623,7 @@ describe('GET /v1/stream/odds snapshot + live', () => {
 describe('GET /v1/stream/odds and changes with no new fetch', () => {
   const FETCHED = '2026-05-20T12:10:00.000Z';
   const NEXT_FETCH = '2026-05-20T12:10:30.000Z';
+  const A_LATER_FETCH = '2026-05-20T12:11:00.000Z';
   const AN_EARLIER_FETCH = '2026-05-20T12:09:00.000Z';
   const NO_NUMBER = {
     line: null,
@@ -703,6 +707,35 @@ describe('GET /v1/stream/odds and changes with no new fetch', () => {
     expect(stream.sent()).toEqual([SEEN.first, SEEN.gone, ['refresh', SEEN.gone[1]], SEEN.back]);
   });
 
+  const REPLACED: Array<[name: string, old: (row: Row) => Row]> = [
+    ['the whole of', (row) => row],
+    ['the key alone of', keyOf],
+    ['nothing of', () => ({})],
+  ];
+  it.each(REPLACED)('tells a change from a new read of the same number where the event has %s the row that it replaces', async (_name, old) => {
+    const stream = await open(FIRST);
+    stream.ready();
+    await flush();
+    const readAgain = { ...FIRST, poll_captured_at: NEXT_FETCH };
+    const otherCounts = { ...readAgain, sources_at_line: 6, sources_counted: 4, poll_captured_at: A_LATER_FETCH };
+    const moved = { ...MOVED, poll_captured_at: A_LATER_FETCH };
+    stream.update(old(FIRST), readAgain);
+    stream.update(old(readAgain), readAgain);
+    stream.update(old(readAgain), otherCounts);
+    stream.update(old(otherCounts), moved);
+    const again = ['refresh', SEEN.first[1]];
+    expect(stream.sent()).toEqual([SEEN.first, again, again, SEEN.moved]);
+  });
+
+  it('sends the first number of a market as a change, and the next read of it as a refresh', async () => {
+    const stream = await open(null);
+    stream.ready();
+    await flush();
+    stream.update({}, FIRST);
+    stream.update(keyOf(FIRST), { ...FIRST, poll_captured_at: NEXT_FETCH });
+    expect(stream.sent()).toEqual([['snapshot', null], ['change', SEEN.first[1]], ['refresh', SEEN.first[1]]]);
+  });
+
   it('goes by the change first: one from an earlier fetch is sent, and an older one is not, whatever its fetch', async () => {
     const stream = await open(FIRST);
     stream.ready();
@@ -772,6 +805,14 @@ function sent({ res }: RealStream): unknown[] {
   });
 }
 
+/** The time of the last change in each of the stream's events that holds a market. */
+function changedAtOf({ res }: RealStream): unknown[] {
+  return frames(res).flatMap(({ data }) => {
+    const odds = data?.['odds'] as Row | null | undefined;
+    return odds ? [odds['changedAt']] : [];
+  });
+}
+
 /** Lets each read of a game's start that begins now wait until the returned function is called. It answers with what is stored now. */
 function holdStartReads(): () => void {
   let release: () => void = () => undefined;
@@ -835,6 +876,27 @@ describe('GET /v1/stream/odds and the age of the newest read', () => {
     await until(again);
     stream.update(totalRead(back), totalRead(again));
     expect(sent(stream)).toEqual([number('snapshot', FIRST_READ), heldBack('change', FIRST_READ), number('change', back), number('refresh', again)]);
+  });
+
+  it('sends a number that goes for its age as a change, though the time of its last change stays', async () => {
+    const stream = await openAt(OPENED, totalRead(FIRST_READ));
+    const again = after(FIRST_READ, MINUTE_MS);
+    await until(again);
+    stream.update(keyOf(totalRead(FIRST_READ)), totalRead(again));
+    await until(after(again, LIMIT_MS + 1));
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ), number('refresh', again), heldBack('change', again)]);
+    expect(changedAtOf(stream)).toEqual([CHANGED, CHANGED, CHANGED]);
+  });
+
+  it('sends a number that a new read brings back as a change, though the time of its last change stays, and the read after it as a refresh', async () => {
+    const stream = await openAt(OPENED, totalRead(FIRST_READ));
+    const [back, again] = [after(FIRST_READ, HOUR_MS / 2), after(FIRST_READ, HOUR_MS / 2 + MINUTE_MS)];
+    for (const readAt of [back, again]) {
+      await until(readAt);
+      stream.update(keyOf(totalRead(FIRST_READ)), totalRead(readAt));
+    }
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ), heldBack('change', FIRST_READ), number('change', back), number('refresh', again)]);
+    expect(changedAtOf(stream)).toEqual([CHANGED, CHANGED, CHANGED, CHANGED]);
   });
 
   it('moves the limit with each read, and holds the number back 186 seconds after the last one', async () => {

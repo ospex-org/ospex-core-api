@@ -1,19 +1,19 @@
 /**
  * OddsHub — the internal odds source. ONE process-level Supabase Realtime
- * channel on `current_odds`, classified + mapped server-side and fanned out to
- * every SSE odds connection. This is the deliberate exception to the protocol
- * stream's poll-and-fan-out model: `current_odds` is already published for
- * Realtime (REPLICA IDENTITY FULL), and odds move often, so a single
- * subscription is cheaper and lower-latency than polling — and it's still the
- * N→1 collapse (one upstream channel regardless of how many agents connect).
+ * channel on `current_odds`, mapped server-side and fanned out to every SSE odds
+ * connection. This is the deliberate exception to the protocol stream's
+ * poll-and-fan-out model: `current_odds` is already published for Realtime, and
+ * odds move often, so a single subscription is cheaper and lower-latency than
+ * polling — and it's still the N→1 collapse (one upstream channel regardless of
+ * how many agents connect).
  * The Supabase boundary stays inside core-api; SDK clients only ever see the
  * Ospex SSE stream.
  *
- * Fan-out: a Realtime event is classified once (change / refresh / none — see
- * `classifyOddsUpdate`), mapped once to the public per-market shape, then
- * delivered to subscribers whose (jsonoddsId, market) matches. The
- * provider-specific `jsonoddsId` is used only for internal routing; it never
- * reaches the wire.
+ * Fan-out: the new row of a Realtime event is mapped once to the public
+ * per-market shape, then delivered to subscribers whose (jsonoddsId, market)
+ * matches. The row that it replaces is not read: how much of it an event carries
+ * is the table's setting. The provider-specific `jsonoddsId` is used only for
+ * internal routing; it never reaches the wire.
  *
  * Readiness — why `onActive`: Realtime only delivers row changes that occur
  * AFTER the channel reaches `SUBSCRIBED`, and that handshake is async. So a
@@ -41,17 +41,14 @@ import type {
   RealtimePostgresChangesPayload,
   SupabaseClient,
 } from '@supabase/supabase-js';
-import { classifyOddsUpdate, type CurrentOddsRow } from '../../lib/oddsClassifier.js';
 import { loadConfig } from '../../lib/env.js';
 import { logger } from '../../lib/logger.js';
 import { getSupabase } from '../../lib/supabase.js';
-import { rowToMarketOdds, type MarketOdds, type OddsMarket } from '../utils/odds.js';
+import { rowToMarketOdds, type CurrentOddsRow, type MarketOdds, type OddsMarket } from '../utils/odds.js';
 
 export interface OddsSubscriberCallbacks {
-  /** A genuine price move for this subscriber's (jsonoddsId, market). */
-  onChange: (odds: MarketOdds) => void;
-  /** A re-poll with no price change (liveness) for this subscriber. */
-  onRefresh: (odds: MarketOdds) => void;
+  /** The row of this subscriber's (jsonoddsId, market) was written: its number changed, or it was read again. */
+  onRow: (odds: MarketOdds) => void;
   /** The internal source is degraded; the stream is briefly behind. */
   onDegraded: (reason: string) => void;
   /** The live source is (now) active: take/refresh the baseline snapshot. Fires
@@ -258,20 +255,13 @@ export class OddsHub {
       // Scope to this deployment's network (the payload carries the full row).
       if (newRow.network !== this.deps.getNetwork()) return;
 
-      const rawOld = payload.old as Partial<CurrentOddsRow> | null | undefined;
-      const oldRow = rawOld && Object.keys(rawOld).length > 0 ? (rawOld as CurrentOddsRow) : null;
-
-      const cls = classifyOddsUpdate(oldRow, newRow);
-      if (cls === 'none') return;
-
       const shape = rowToMarketOdds(newRow);
       if (shape === null) return;
 
       for (const sub of this.subs) {
         if (sub.jsonoddsId !== newRow.jsonodds_id || sub.market !== newRow.market) continue;
         try {
-          if (cls === 'change') sub.onChange(shape);
-          else sub.onRefresh(shape);
+          sub.onRow(shape);
         } catch (err) {
           logger.error({ err: err instanceof Error ? err.message : String(err) }, 'odds fan-out: handler threw');
         }

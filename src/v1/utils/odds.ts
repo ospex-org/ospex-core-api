@@ -32,7 +32,30 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { CurrentOddsRow } from '../../lib/oddsClassifier.js';
+
+/**
+ * A row of `current_odds`, snake_case as it arrives from Supabase. The columns
+ * from `away_p_novig` down are null on every row whose source is not the blend.
+ */
+export interface CurrentOddsRow {
+  network: string;
+  jsonodds_id: string;
+  market: string;
+  line: number | null;
+  away_odds_american: number | null;
+  home_odds_american: number | null;
+  upstream_last_updated: string;
+  poll_captured_at: string;
+  changed_at: string;
+  source: string;
+  away_p_novig: number | null;
+  home_p_novig: number | null;
+  away_p_market: number | null;
+  home_p_market: number | null;
+  sources_at_line: number | null;
+  sources_counted: number | null;
+  no_number_reason: string | null;
+}
 
 export type OddsMarket = 'moneyline' | 'spread' | 'total';
 

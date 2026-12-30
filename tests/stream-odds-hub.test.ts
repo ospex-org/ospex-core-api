@@ -1,7 +1,7 @@
 /**
  * OddsHub tests. A fake Supabase Realtime channel lets the test drive
  * postgres_changes payloads and channel-status transitions directly, so the
- * classify → map → fan-out path and the readiness/degraded/reset lifecycle run
+ * map → fan-out path and the readiness/degraded/reset lifecycle run
  * exactly as in prod, without a websocket.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -62,13 +62,11 @@ function makeRealtime(): { client: SupabaseClient; channels: FakeChannel[] } {
 interface Collector {
   jsonoddsId: string;
   market: OddsMarket;
-  changes: MarketOdds[];
-  refreshes: MarketOdds[];
+  rows: MarketOdds[];
   degraded: string[];
   actives: number;
   cb: {
-    onChange: (o: MarketOdds) => void;
-    onRefresh: (o: MarketOdds) => void;
+    onRow: (o: MarketOdds) => void;
     onDegraded: (r: string) => void;
     onActive: () => void;
   };
@@ -77,13 +75,11 @@ function collector(jsonoddsId: string, market: OddsMarket): Collector {
   const c: Collector = {
     jsonoddsId,
     market,
-    changes: [],
-    refreshes: [],
+    rows: [],
     degraded: [],
     actives: 0,
     cb: {
-      onChange: (o) => c.changes.push(o),
-      onRefresh: (o) => c.refreshes.push(o),
+      onRow: (o) => c.rows.push(o),
       onDegraded: (r) => c.degraded.push(r),
       onActive: () => {
         c.actives += 1;
@@ -143,7 +139,7 @@ describe('OddsHub and a number made from several bookmakers', () => {
     no_number_reason: 'too few at one line',
   };
 
-  it('sends a chance that moves under the same price, and a number that goes, each as a change with the whole blend', () => {
+  it('delivers a chance that moves under the same price, and a number that goes, each with the whole blend', () => {
     const { client, channels } = makeRealtime();
     const hub = makeHub(client);
     const c = collector('jo-1', 'spread');
@@ -151,8 +147,7 @@ describe('OddsHub and a number made from several bookmakers', () => {
     const moved = blend({ away_p_novig: 0.4999, home_p_novig: 0.5001, poll_captured_at: T2 });
     channels[0]?.emit(evt(moved, blend()));
     channels[0]?.emit(evt(blend(GONE), moved));
-    expect(c.refreshes).toEqual([]);
-    expect(c.changes).toMatchObject([
+    expect(c.rows).toMatchObject([
       { homeLine: -3.5, awayOddsAmerican: -110, blend: { awayFairProbability: 0.4999, homeFairProbability: 0.5001, noNumberReason: null } },
       { homeLine: null, awayOddsAmerican: null, blend: { awayFairProbability: null, sourcesAtLine: 2, noNumberReason: 'too few at one line' } },
     ]);
@@ -160,7 +155,7 @@ describe('OddsHub and a number made from several bookmakers', () => {
 });
 
 describe("OddsHub and one feed's price", () => {
-  it('sends nothing of it, and sends the number that takes its place as a change', () => {
+  it('delivers nothing of it, and delivers the number that takes its place', () => {
     const { client, channels } = makeRealtime();
     const hub = makeHub(client);
     const c = collector('jo-1', 'spread');
@@ -170,10 +165,9 @@ describe("OddsHub and one feed's price", () => {
     channels[0]?.emit(evt(oneFeed));
     channels[0]?.emit(evt(moved, oneFeed));
     channels[0]?.emit(evt({ ...moved, poll_captured_at: '2026-05-20T12:01:00.000Z' }, moved));
-    expect([c.changes, c.refreshes]).toEqual([[], []]);
+    expect(c.rows).toEqual([]);
     channels[0]?.emit(evt(oddsRow({ poll_captured_at: T2, changed_at: T2 }), oneFeed));
-    expect(c.changes).toMatchObject([{ homeLine: -3.5, awayOddsAmerican: -110, blend: TEAM_BLEND }]);
-    expect(c.refreshes).toEqual([]);
+    expect(c.rows).toMatchObject([{ homeLine: -3.5, awayOddsAmerican: -110, blend: TEAM_BLEND }]);
   });
 });
 
@@ -209,8 +203,8 @@ describe('OddsHub lifecycle', () => {
   });
 });
 
-describe('OddsHub fan-out + classification', () => {
-  it('delivers a price move as a mapped change to the matching subscriber', () => {
+describe('OddsHub fan-out', () => {
+  it('delivers a row to the matching subscriber, mapped', () => {
     const { client, channels } = makeRealtime();
     const hub = makeHub(client);
     const c = collector('jo-1', 'spread');
@@ -218,49 +212,24 @@ describe('OddsHub fan-out + classification', () => {
 
     channels[0]?.emit(evt(oddsRow({ away_odds_american: -120 }), oddsRow()));
 
-    expect(c.changes).toHaveLength(1);
-    const got = c.changes[0];
+    expect(c.rows).toHaveLength(1);
+    const got = c.rows[0];
     expect(got?.market).toBe('spread');
     expect(got).toMatchObject({ homeLine: -3.5, awayLine: 3.5, awayOddsAmerican: -120 });
     expect(got).not.toHaveProperty('jsonoddsId');
-    expect(c.refreshes).toHaveLength(0);
   });
 
-  it('delivers a no-price re-poll as a refresh', () => {
-    const { client, channels } = makeRealtime();
-    const hub = makeHub(client);
-    const c = collector('jo-1', 'spread');
-    hub.subscribe(c.jsonoddsId, c.market, c.cb);
-
-    channels[0]?.emit(evt(oddsRow({ poll_captured_at: T2 }), oddsRow()));
-
-    expect(c.refreshes).toHaveLength(1);
-    expect(c.changes).toHaveLength(0);
-  });
-
-  it('drops a no-op (none) update', () => {
-    const { client, channels } = makeRealtime();
-    const hub = makeHub(client);
-    const c = collector('jo-1', 'spread');
-    hub.subscribe(c.jsonoddsId, c.market, c.cb);
-
-    channels[0]?.emit(evt(oddsRow(), oddsRow()));
-
-    expect(c.changes).toHaveLength(0);
-    expect(c.refreshes).toHaveLength(0);
-  });
-
-  it('treats an INSERT (empty old) as a change and ignores a DELETE (empty new)', () => {
+  it('delivers an INSERT (empty old) and ignores a DELETE (empty new)', () => {
     const { client, channels } = makeRealtime();
     const hub = makeHub(client);
     const c = collector('jo-1', 'spread');
     hub.subscribe(c.jsonoddsId, c.market, c.cb);
 
     channels[0]?.emit({ eventType: 'INSERT', new: oddsRow(), old: {} });
-    expect(c.changes).toHaveLength(1);
+    expect(c.rows).toHaveLength(1);
 
     channels[0]?.emit({ eventType: 'DELETE', new: {}, old: oddsRow() });
-    expect(c.changes).toHaveLength(1); // unchanged — DELETE ignored
+    expect(c.rows).toHaveLength(1); // unchanged — DELETE ignored
   });
 
   it('routes only to subscribers matching (jsonoddsId, market)', () => {
@@ -275,9 +244,9 @@ describe('OddsHub fan-out + classification', () => {
 
     channels[0]?.emit(evt(oddsRow({ away_odds_american: -120 }), oddsRow()));
 
-    expect(spread.changes).toHaveLength(1);
-    expect(total.changes).toHaveLength(0); // wrong market
-    expect(other.changes).toHaveLength(0); // wrong game
+    expect(spread.rows).toHaveLength(1);
+    expect(total.rows).toHaveLength(0); // wrong market
+    expect(other.rows).toHaveLength(0); // wrong game
   });
 
   it('ignores rows for another network', () => {
@@ -288,7 +257,7 @@ describe('OddsHub fan-out + classification', () => {
 
     channels[0]?.emit(evt(oddsRow({ network: 'amoy', away_odds_american: -120 }), oddsRow({ network: 'amoy' })));
 
-    expect(c.changes).toHaveLength(0);
+    expect(c.rows).toHaveLength(0);
   });
 });
 
