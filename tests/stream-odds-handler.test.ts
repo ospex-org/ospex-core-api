@@ -930,6 +930,8 @@ describe('GET /v1/stream/odds and the age of the newest read', () => {
   const LAST_READ = after(START, -MINUTE_MS);
   const [LIMIT, GONE] = [after(LAST_READ, LIMIT_MS), after(LAST_READ, LIMIT_MS + 1)];
   const MOVED_START = after(START, 2 * HOUR_MS);
+  const [START_READ, READ_AGAIN_MS] = [after(GONE, -10_000), LIMIT_MS + 1 - 10_000];
+  const [STANDS, STANDS_NO_MORE] = [after(START_READ, LIMIT_MS), after(START_READ, LIMIT_MS + 1)];
   const FAILED = { data: null, error: { message: 'a made-up database failure' } };
   const failStartReads = (): void => {
     sbMock.state.game = FAILED;
@@ -943,12 +945,14 @@ describe('GET /v1/stream/odds and the age of the newest read', () => {
     expect(sent(stream)).toEqual([SHOWN]);
   });
 
-  it('reads the start again ten seconds before the limit, and then every 186 seconds while the number stands', async () => {
+  it('reads the start again ten seconds before the limit, and then ten seconds before each such read stands no more', async () => {
     await openBeforeTheStart();
     const reads: number[] = [];
-    for (const ms of [-10_000, -9_999, LIMIT_MS - 10_000, LIMIT_MS - 9_999, 2 * LIMIT_MS - 10_000, 2 * LIMIT_MS - 9_999]) {
-      await until(after(LIMIT, ms));
-      reads.push(sbMock.state.gameReads);
+    for (const ms of [0, READ_AGAIN_MS, 2 * READ_AGAIN_MS]) {
+      for (const early of [-1, 0]) {
+        await until(after(START_READ, ms + early));
+        reads.push(sbMock.state.gameReads);
+      }
     }
     expect(reads).toEqual([1, 2, 2, 3, 3, 4]);
   });
@@ -1022,15 +1026,81 @@ describe('GET /v1/stream/odds and the age of the newest read', () => {
     expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
   });
 
-  it('tries the start of a number that stands past its limit again after two seconds where the read fails', async () => {
+  it.each([
+    ['has started', START, [SHOWN]],
+    ['was moved to later', MOVED_START, [SHOWN, WITHDRAWN]],
+  ])('asks every two seconds where a later read of the start fails, and goes by the answer in time that the game %s', async (_name, start, wanted) => {
     const stream = await openBeforeTheStart();
     await until(after(LIMIT, 1_000));
     failStartReads();
-    await until(after(LIMIT, LIMIT_MS));
+    await until(after(STANDS, -5_000));
     expect(sent(stream)).toEqual([SHOWN]);
-    sbMock.state.game = gameStarting(MOVED_START);
-    await until(after(LIMIT, LIMIT_MS + 2_000));
+    sbMock.state.game = gameStarting(start);
+    await until(after(STANDS, -3_000));
+    expect(sent(stream)).toEqual(wanted);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual(wanted);
+  });
+
+  it.each([
+    ['fail', failStartReads],
+    ['do not answer', holdStartReads],
+  ] satisfies Array<[string, () => unknown]>)('takes the number away 186 seconds after the last read of the start that answered, where the later ones %s, until one answers', async (_name, disturb) => {
+    const stream = await openBeforeTheStart();
+    await until(after(LIMIT, 1_000));
+    disturb();
+    await until(STANDS);
+    expect(sent(stream)).toEqual([SHOWN]);
+    await until(STANDS_NO_MORE);
     expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    await until(after(STANDS_NO_MORE, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    sbMock.state.gameGate = undefined;
+    sbMock.state.game = gameStarting(START);
+    await until(after(STANDS_NO_MORE, HOUR_MS + 10_000));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN, number('change', LAST_READ)]);
+  });
+
+  it('brings the number back with a late answer that the game has started, and goes by it for 186 seconds from when it was asked', async () => {
+    const [stream, asked] = [await openBeforeTheStart(), after(START_READ, READ_AGAIN_MS)];
+    await until(after(LIMIT, 1_000));
+    const release = holdStartReads();
+    await until(asked);
+    sbMock.state.gameGate = undefined;
+    failStartReads();
+    await until(after(asked, MINUTE_MS));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    release();
+    await until(after(asked, LIMIT_MS));
+    const back = [SHOWN, WITHDRAWN, number('change', LAST_READ)];
+    expect(sent(stream)).toEqual(back);
+    await until(after(asked, LIMIT_MS + 1));
+    expect(sent(stream)).toEqual([...back, WITHDRAWN]);
+  });
+
+  it('sends a change that arrives past its limit with its number only while a read of the start stands', async () => {
+    const stream = await openBeforeTheStart();
+    const [moved, movedAgain] = [224.5, 225.5].map((line, i) => totalRead(LAST_READ, line, { changed_at: after(LAST_READ, i + 1) }));
+    await until(after(LIMIT, MINUTE_MS));
+    failStartReads();
+    stream.update(totalRead(LAST_READ), moved ?? {});
+    const shown = [SHOWN, number('change', LAST_READ, 224.5)];
+    await until(STANDS);
+    expect(sent(stream)).toEqual(shown);
+    await until(STANDS_NO_MORE);
+    expect(sent(stream)).toEqual([...shown, WITHDRAWN]);
+    stream.update(moved ?? {}, movedAgain ?? {});
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([...shown, WITHDRAWN, WITHDRAWN]);
+  });
+
+  it('holds a read that arrives after its own limit back for as long as no read of the start answers', async () => {
+    const [stream, late] = [await openBeforeTheStart(), after(LAST_READ, 30_000)];
+    await until(after(LIMIT, MINUTE_MS));
+    failStartReads();
+    stream.update(totalRead(LAST_READ), totalRead(late));
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN, heldBack('change', late)]);
   });
 
   it('keeps the number of a game that has started where the timer of the start read ends a millisecond early', async () => {
