@@ -192,11 +192,9 @@ beforeEach(async () => {
     logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
     formatError: String,
   }));
-  const { getBenchmarkPickHandler } = await import('../src/v1/benchmark/pick.js');
-  const { getBenchmarkLedgerHandler } = await import('../src/v1/benchmark/ledger.js');
+  const { v1Router } = await import('../src/v1/router.js');
   const app = express();
-  app.get('/v1/benchmark/pick/:participantId/:gameId/:market', getBenchmarkPickHandler);
-  app.get('/v1/benchmark/ledger', getBenchmarkLedgerHandler);
+  app.use('/v1', v1Router);
   api = createServer(app);
   await new Promise<void>((resolve) => {
     api.listen(0, '127.0.0.1', resolve);
