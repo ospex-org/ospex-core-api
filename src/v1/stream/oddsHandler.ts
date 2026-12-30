@@ -9,8 +9,9 @@
  *     (`onActive` ⇒ Realtime SUBSCRIBED), and re-sent after a reconnect. The
  *     client is live with this baseline. ALWAYS the first data the client acts
  *     on — we never emit a delta before a snapshot.
- *   - `change` / `refresh {contestId, market, odds}` — live deltas, classified
- *     server-side; only after a snapshot.
+ *   - `change` / `refresh {contestId, market, odds}` — live deltas; only after a
+ *     snapshot. A row is a `change` where its number changed after the last row
+ *     that this client was sent, and a `refresh` where it was only read again.
  *   - `degraded {reason}` — the live source is behind/unavailable; updates are
  *     paused. May arrive before any snapshot (source down at connect → the
  *     client gets no baseline until recovery) or after (source dropped). On
@@ -192,13 +193,8 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   let needsResnapshot = false;
   let clientDegraded = false; // told the client it's behind (deduped); gates delivery
   let emitted = BEFORE_ANY_ROW; // watermark = the times of the newest row emitted
-  // Coalesced live buffer (≤1 slot): the newest odds seen while not deliverable,
-  // plus the times of the newest *change* row — so the kind is decided against
-  // the snapshot watermark at flush time, not eagerly (a stale buffered change
-  // must not taint a newer refresh).
+  // Coalesced live buffer (≤1 slot): the newest odds seen while not deliverable.
   let bufferedOdds: MarketOdds | undefined;
-  let buffered = BEFORE_ANY_ROW;
-  let bufferedChange = BEFORE_ANY_ROW;
   let sentRow: MarketOdds | null = null;
   let sentHeldBack = false;
   let startsAt: string | null = null;
@@ -277,24 +273,18 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   };
 
   // Emit a live delta iff it's newer than the last thing we emitted — the
-  // convergence + dedup guard.
-  const emitLive = (kind: LiveKind, odds: MarketOdds): void => {
+  // convergence + dedup guard. Its kind goes by the same watermark.
+  const emitLive = (odds: MarketOdds): void => {
     const times = timesOf(odds);
     if (isLate(times, emitted)) return;
+    const kind: LiveKind = times.changed > emitted.changed ? 'change' : 'refresh';
     emitted = times;
     send(kind, odds);
   };
 
-  // Coalesce into the single buffer slot: keep the newest odds, and separately
-  // track the times of the newest change row. The change-vs-refresh decision is
-  // deferred to flush (against the snapshot watermark).
-  const bufferDelta = (kind: LiveKind, odds: MarketOdds): void => {
-    const times = timesOf(odds);
-    if (bufferedOdds === undefined || !isLate(times, buffered)) {
-      bufferedOdds = odds;
-      buffered = times;
-    }
-    if (kind === 'change') bufferedChange = newerOf(bufferedChange, times);
+  // Coalesce into the single buffer slot: keep the newest odds.
+  const bufferDelta = (odds: MarketOdds): void => {
+    if (bufferedOdds === undefined || !isLate(timesOf(odds), timesOf(bufferedOdds))) bufferedOdds = odds;
   };
 
   // Invariant: a live delta is emitted ONLY across a valid baseline — a
@@ -302,22 +292,15 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   // degraded and cleared ONLY by a *clean* recovery snapshot: source healthy
   // across the whole query, no flap), and no snapshot is mid-flight. Otherwise
   // the delta coalesces into the buffer and flushes after the next clean snapshot.
-  const deliver = (kind: LiveKind, odds: MarketOdds): void => {
-    if (live && !clientDegraded && !snapshotInFlight) emitLive(kind, odds);
-    else bufferDelta(kind, odds);
+  const deliver = (odds: MarketOdds): void => {
+    if (live && !clientDegraded && !snapshotInFlight) emitLive(odds);
+    else bufferDelta(odds);
   };
 
   const flushPending = (): void => {
     const odds = bufferedOdds;
-    const change = bufferedChange;
     bufferedOdds = undefined;
-    buffered = BEFORE_ANY_ROW;
-    bufferedChange = BEFORE_ANY_ROW;
-    if (odds === undefined) return;
-    // It's a genuine change only if a change row landed *after* the baseline we
-    // just took; otherwise it's a refresh (and emitLive drops it if not newer).
-    const kind: LiveKind = isLate(change, emitted) ? 'refresh' : 'change';
-    emitLive(kind, odds);
+    if (odds !== undefined) emitLive(odds);
   };
 
   const scheduleRetry = (): void => {
@@ -392,8 +375,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   };
 
   sub = getOddsHub().subscribe(jid, market, {
-    onChange: (odds) => deliver('change', odds),
-    onRefresh: (odds) => deliver('refresh', odds),
+    onRow: deliver,
     onDegraded: (reason) => markDegraded(reason),
     onActive: () => {
       void runSnapshot();

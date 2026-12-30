@@ -852,8 +852,8 @@ Operational notes:
 
 Events:
 - `event: snapshot` — `data: { contestId, market, odds }` where `odds` is the current per-market shape (same shapes as `GET /v1/contests/:contestId/odds` — moneyline / spread / total) or `null` when no number made from several bookmakers' prices is stored for that market (or the contest has no upstream linkage). It is the baseline you're live from, and is re-sent on recovery. **The server never emits a `change`/`refresh` before a `snapshot`** — if the baseline read fails it retries (staying behind a `degraded`) rather than streaming deltas without a baseline.
-- `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced). In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A change can come with no new fetch: then `pollCapturedAt` stays as it was, and `changedAt` is later. A count that moves alone comes with the next `refresh`. When the newest read of a game to come passes 186 seconds, a `change` comes with no number and the reason `last read too old`, with the times that you already hold. The next read comes as a `change` too, also where the number is the same. The number of a game that has started by then stays. The server reads the start again for that: where this read fails or is late, the number goes at the limit, and comes back as a `change` once a read says that the game has started. A game that is moved to a later start after that loses its old number within 186 seconds.
-- `event: refresh` — `data: { contestId, market, odds }`. The writer re-polled and saw no price change (liveness). Usually you only care about `change`.
+- `event: change` — `data: { contestId, market, odds }`. The number changed: `changedAt` is later than in the last row that this stream sent, or this is the first row. In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A change can come with no new fetch: then `pollCapturedAt` stays as it was, and `changedAt` is later. A count that moves alone comes with the next `refresh`. When the newest read of a game to come passes 186 seconds, a `change` comes with no number and the reason `last read too old`, with the times that you already hold. The next read comes as a `change` too, also where the number is the same. The number of a game that has started by then stays. The server reads the start again for that: where this read fails or is late, the number goes at the limit, and comes back as a `change` once a read says that the game has started. A game that is moved to a later start after that loses its old number within 186 seconds.
+- `event: refresh` — `data: { contestId, market, odds }`. The number was read again and is the same (liveness): `pollCapturedAt` is later, and `changedAt` is not. Usually you only care about `change`.
 - `event: degraded` — `data: { reason }`. The internal source is behind/unavailable; updates are paused, except for the `change` that takes away a number whose newest read is too old. It can arrive **before** any snapshot (the source was down at connect — you get no baseline until it recovers) or after (the source dropped). The connection stays open; on recovery the server sends a fresh `snapshot` (which fully resyncs, since odds is latest-state) and resumes live.
 - `: hb` comment heartbeats (~20s).
 
@@ -1194,7 +1194,6 @@ src/
     txParams.ts        # numeric primitives for on-chain tx building
     cursor.ts          # opaque (table, row_updated_at, id) recovery cursor codec
     recovery.ts        # ?since= parse + nextCursor helpers for recovery reads
-    oddsClassifier.ts  # current_odds change/refresh/none classifier (pure)
   middleware/
     asyncHandler.ts    # error-forwarding wrapper
     errorHandler.ts    # final 500 handler, ApiError shape
@@ -1219,7 +1218,7 @@ src/
       hub.ts           #   per-resource poller + fan-out + resync watcher (N→1)
       resources.ts     #   per-resource registry (columns, toBody, filters)
       oddsHandler.ts   #   GET /v1/stream/odds — snapshot + live change/refresh (latest-state)
-      oddsHub.ts       #   one current_odds Realtime channel → classify → fan out (N→1)
+      oddsHub.ts       #   one current_odds Realtime channel → map → fan out (N→1)
       sse.ts           #   SSE wire helpers (event/comment frames)
       common.ts        #   shared handler scaffolding (heartbeat/shed consts, 429 acquire)
       connections.ts   #   concurrent-connection caps + graceful-shutdown stream registry
