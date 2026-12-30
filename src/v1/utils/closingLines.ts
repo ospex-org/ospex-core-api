@@ -8,9 +8,10 @@
  * for its market, and expose `1 / p_novig` per side. The frontend derives CLV
  * (beat rate + edge) from each taker's actual price against this reference.
  *
- * A row is served only if it is `confidence='fresh'` AND it clears the same
- * TIMING-ADMISSIBILITY contract ospex-benchmark's CLV scorer applies. That
- * contract is a validation step followed by two verdicts, in this order:
+ * A row is served only if its number is a blend of several bookmakers' prices, it
+ * is `confidence='fresh'` AND it clears the same TIMING-ADMISSIBILITY contract
+ * ospex-benchmark's CLV scorer applies. That contract is a validation step
+ * followed by two verdicts, in this order:
  *
  *   1. close_timing_unusable  — a fresh row must carry ALL THREE of
  *      value_captured_at, last_polled_at and poll_gap_seconds; every instant
@@ -47,6 +48,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logger } from '../../lib/logger.js';
 import type { MarketType } from '../../lib/speculation.js';
+import { BLEND_SOURCE } from './odds.js';
 import type { ClosingLine, Speculation } from './speculations.js';
 
 interface ClosingLineRow {
@@ -382,6 +384,7 @@ export async function attachClosingLines(
           .select(CLOSING_LINE_COLUMNS)
           .eq('network', network)
           .eq('confidence', 'fresh')
+          .eq('source', BLEND_SOURCE)
           .in('jsonodds_id', chunk)
           .order('jsonodds_id', { ascending: true })
           .order('market', { ascending: true })

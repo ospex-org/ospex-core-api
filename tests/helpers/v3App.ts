@@ -7,6 +7,7 @@ import { COURIER_PLACEHOLDER, startFakeCourier, type CourierResponder, type Fake
 import { startFakeNode, type FakeNode, type NodeWorld } from './fakeNode.js';
 import type { FakePostgrest, FakeReply, CapturedRequest } from './fakePostgrest.js';
 import { startBook, type Row, type Tables } from './mcpBook.js';
+import { BLEND_COLUMNS } from './blendRow.js';
 
 export interface V3Setup {
   node: NodeWorld;
@@ -70,6 +71,7 @@ export function reference470(): Tables {
     away_odds_american: away,
     home_odds_american: home,
     ...stamped,
+    ...BLEND_COLUMNS,
   });
   return {
     games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_470, sport: 'nba', home_team_id: HAWKS_ID, away_team_id: SIXERS_ID }],
@@ -108,6 +110,7 @@ export function reference472(): Tables {
     away_odds_american: away,
     home_odds_american: home,
     ...stamped,
+    ...BLEND_COLUMNS,
   });
   return {
     games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_472, sport: 'nhl', home_team_id: 'team-islanders', away_team_id: 'team-sharks' }],

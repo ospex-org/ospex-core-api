@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
+import { BLEND_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
 
 const supabaseMock = vi.hoisted(() => ({ getSupabase: vi.fn() }));
 const envMock = vi.hoisted(() => ({
@@ -150,6 +151,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     supabaseMock.getSupabase.mockReturnValue(
       makeSupabase({
@@ -168,7 +170,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstreamLastUpdated: '2026-05-08T22:00:00Z',
       pollCapturedAt: '2026-05-08T22:00:30Z',
       changedAt: '2026-05-08T22:00:30Z',
-      blend: null,
+      blend: TEAM_BLEND,
     });
     // Spec says: moneyline has no `line` field at all.
     expect(body.odds.moneyline).not.toHaveProperty('line');
@@ -186,6 +188,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     supabaseMock.getSupabase.mockReturnValue(
       makeSupabase({
@@ -206,7 +209,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstreamLastUpdated: '2026-05-08T22:00:00Z',
       pollCapturedAt: '2026-05-08T22:00:30Z',
       changedAt: '2026-05-08T22:00:30Z',
-      blend: null,
+      blend: TEAM_BLEND,
     });
     // Spec: spread does NOT carry a generic `line` to avoid the side-ambiguity
     // that prompted this design.
@@ -223,6 +226,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     supabaseMock.getSupabase.mockReturnValue(
       makeSupabase({
@@ -252,6 +256,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     supabaseMock.getSupabase.mockReturnValue(
       makeSupabase({
@@ -270,7 +275,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstreamLastUpdated: '2026-05-08T22:00:00Z',
       pollCapturedAt: '2026-05-08T22:00:30Z',
       changedAt: '2026-05-08T22:00:30Z',
-      blend: null,
+      blend: TOTAL_BLEND,
     });
     // Spec: total uses over/under naming exclusively. away/home naming
     // would leak the writer's storage convention.
@@ -288,6 +293,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     const spread = {
       jsonodds_id: 'jo-abc',
@@ -298,6 +304,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     const total = {
       jsonodds_id: 'jo-abc',
@@ -308,6 +315,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     supabaseMock.getSupabase.mockReturnValue(
       makeSupabase({
@@ -340,6 +348,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     supabaseMock.getSupabase.mockReturnValue(
       makeSupabase({
@@ -391,6 +400,7 @@ describe('GET /v1/contests/:contestId/odds', () => {
       upstream_last_updated: '2026-05-08T22:00:00Z',
       poll_captured_at: '2026-05-08T22:00:30Z',
       changed_at: '2026-05-08T22:00:30Z',
+      ...BLEND_COLUMNS,
     };
     const futureMarket = {
       ...validMoneyline,

@@ -853,12 +853,12 @@ export function projectBaselines(
 export const METHODOLOGY = Object.freeze({
   economicClvPct:
     'Expected ROI at the price actually taken: 100 * (entryDecimal * closeProbability - 1), ' +
-    'with the closing probability de-vigged proportionally. Negative for almost every ' +
-    'strategy, because the book margin is inside the price you took.',
+    'with the margin out of the closing probability (see devigMethod). Negative for almost ' +
+    'every strategy, because the book margin is inside the price you took.',
   marginAdjustedClvPct:
     'The same bet at a fair price: 100 * (closeProbability / entryProbability - 1), with ' +
-    'BOTH sides de-vigged proportionally. Zero means the forecast exactly matched the ' +
-    'market. This is the "if there were no vig" reading.',
+    'the margin out of BOTH probabilities in the same way (see devigMethod). Zero means the ' +
+    'forecast exactly matched the market. This is the "if there were no vig" reading.',
   beatClosePct:
     'Share of scoreable picks with CLV strictly greater than zero. On the margin-adjusted ' +
     'metric 50% is break-even, which the two coin-flip baselines sit on exactly.',
@@ -879,7 +879,10 @@ export const METHODOLOGY = Object.freeze({
     'picks were profitable; pay more and they were not. Negative means the strategy loses ' +
     'even at zero vig. Expressed as hold = margin / (1 + margin), the convention a market ' +
     "maker's quoted spread converts to.",
-  devigMethod: 'proportional (the same method the production closing-line capture uses)',
+  devigMethod:
+    'By the close of each pick. Where the close is made from several bookmakers\' prices, half of ' +
+    'the margin comes off each side, worked from the two American prices. Where it is one feed\'s ' +
+    'price, the margin comes off in proportion to each side.',
   baselines:
     'Naive reference strategies scored identically to the model arms. They are here so a ' +
     'reader can see what the de-vig alone buys before attributing anything to a model.',

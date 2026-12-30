@@ -265,7 +265,7 @@ Response shape:
                    "upstreamLastUpdated": "...", "pollCapturedAt": "...", "changedAt": "...",
                    "blend": { "awayFairProbability": 0.3826530612, "homeFairProbability": 0.6173469388,
                               "awayMarketProbability": 0.4081632653, "homeMarketProbability": 0.6428571429,
-                              "sourcesAtLine": 5, "sourcesCounted": 3, "noNumberReason": null } | null } | null,
+                              "sourcesAtLine": 5, "sourcesCounted": 3, "noNumberReason": null } } | null,
     "spread":    { "market": "spread", "awayLine": 3.5, "homeLine": -3.5,
                    "awayOddsAmerican": -110, "homeOddsAmerican": -110, ...timestamps, "blend": ... } | null,
     "total":     { "market": "total", "line": 8.5,
@@ -279,7 +279,7 @@ Response shape:
 - **moneyline** carries `awayOddsAmerican` / `homeOddsAmerican` only. No `line` field — moneyline is line-less.
 - **spread** carries both `awayLine` and `homeLine` — they're always negations of each other (`awayLine = -homeLine`). No generic un-labelled `line` field, because the writer's raw `current_odds.line` column stores the *home* team's spread (negative if home favored), and a single un-labelled value would let callers misalign with `/v1/contests/:contestId` (which exposes both `awayLine` and `homeLine` on each speculation row) or `/v1/analytics/odds-history`.
 - **total** carries `line` (over/under threshold, perspective-neutral) and `overOddsAmerican` / `underOddsAmerican`. The writer's storage convention (Over → `away_odds_american`, Under → `home_odds_american`) is hidden — consumers don't see away/home naming on total markets.
-- **`blend`**, on every market, says how a number made from several bookmakers' prices was made. It is `null` on a number that is not made that way.
+- **`blend`**, on every market, says how the number was made from several bookmakers' prices. A number that is not made that way is not served: its market is `null`.
   - `awayFairProbability` / `homeFairProbability`: the chance of each side without margin, to ten decimals. The two add to 1.
   - `awayMarketProbability` / `homeMarketProbability`: the same with the bookmakers' mean margin on it, half on each side. The American price is this one, rounded toward the bettor's worse price.
   - `sourcesAtLine`: how many bookmakers show the number. `sourcesCounted`: how many of them are in the mean; from four up, the highest and the lowest are left out.
@@ -291,8 +291,8 @@ Response shape:
 | Status | Condition |
 |---|---|
 | 200 (full) | Contest exists, has `jsonoddsId`, `current_odds` has all three markets populated |
-| 200 (partial) | Some markets `null` because the writer hasn't populated them for this game |
-| 200 (all `null`) | Contest exists but has no upstream `jsonoddsId` linkage, OR no `current_odds` rows for this game |
+| 200 (partial) | Some markets `null` because the writer holds no blend for them |
+| 200 (all `null`) | Contest exists but has no upstream `jsonoddsId` linkage, OR no blend in `current_odds` for this game |
 | 404 | Contest does not exist |
 | 400 | `contestId` is non-numeric |
 | 500 | `contests` or `current_odds` query errored (logged with `contestId` + `jsonoddsId`) |
@@ -303,7 +303,7 @@ Response shape:
 
 Current upstream reference odds for one game, by the `gameId` that `/v1/games` serves. Same source and same shapes as `GET /v1/contests/:contestId/odds`, for any game, with or without a contest.
 
-- `200`: `{ gameId, odds: { moneyline, spread, total } }`. A market is `null` only when its row is absent. A present row retains null prices or lines; missing numbers are never replaced with zero.
+- `200`: `{ gameId, odds: { moneyline, spread, total } }`. A market is `null` only when no number made from several bookmakers' prices is stored for it. A stored one retains null prices or lines; missing numbers are never replaced with zero.
 - `404 NOT_FOUND`: no game has that `gameId`. It is matched exactly, and is never read as a contest id or an on-chain game id.
 - It shares the limit of 600 reads per minute per address with the other read routes in each server process.
 
@@ -349,7 +349,7 @@ Both sides are the de-vig'd fair close (their implied probabilities sum to 1). C
 
 - **Absent** when no servable closing line exists for the market, and when the enrichment fetch fails (best-effort: the speculations read still succeeds either way).
 
-  A row is served only if it is `confidence='fresh'` **and** it clears the same **timing-admissibility** contract `ospex-benchmark`'s CLV scorer applies. That contract is a validation step followed by two verdicts, in this order:
+  A row is served only if its number is made from several bookmakers' prices, it is `confidence='fresh'` **and** it clears the same **timing-admissibility** contract `ospex-benchmark`'s CLV scorer applies. That contract is a validation step followed by two verdicts, in this order:
 
   1. **Timing evidence must be usable.** A `fresh` row must carry all three of `value_captured_at`, `last_polled_at` and `poll_gap_seconds`; every instant must be **offset-qualified** (`Z` or `±hh:mm`); and `poll_gap_seconds` must agree with `lock_time - last_polled_at` within 1000 ms. A row failing any of these is withheld (scorer: `close_timing_unusable`) — it establishes nothing, so no verdict is read off it.
   2. **Not polled past its own lock** — `last_polled_at` at or after `lock_time` by ≥ 1000 ms means the feed was still quoting past the recorded start (scorer: `close_after_start`).
@@ -842,7 +842,7 @@ Operational notes:
 **Source labelling**: this is upstream/reference odds (what the broader market is pricing the game at, via `ospex-writer`), NOT Ospex liquidity — surface it to users that way.
 
 Events:
-- `event: snapshot` — `data: { contestId, market, odds }` where `odds` is the current per-market shape (same shapes as `GET /v1/contests/:contestId/odds` — moneyline / spread / total) or `null` when the writer hasn't populated that market (or the contest has no upstream linkage). It is the baseline you're live from, and is re-sent on recovery. **The server never emits a `change`/`refresh` before a `snapshot`** — if the baseline read fails it retries (staying behind a `degraded`) rather than streaming deltas without a baseline.
+- `event: snapshot` — `data: { contestId, market, odds }` where `odds` is the current per-market shape (same shapes as `GET /v1/contests/:contestId/odds` — moneyline / spread / total) or `null` when no number made from several bookmakers' prices is stored for that market (or the contest has no upstream linkage). It is the baseline you're live from, and is re-sent on recovery. **The server never emits a `change`/`refresh` before a `snapshot`** — if the baseline read fails it retries (staying behind a `degraded`) rather than streaming deltas without a baseline.
 - `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced). In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A change can come with no new fetch: then `pollCapturedAt` stays as it was, and `changedAt` is later. A count that moves alone comes with the next `refresh`.
 - `event: refresh` — `data: { contestId, market, odds }`. The writer re-polled and saw no price change (liveness). Usually you only care about `change`.
 - `event: degraded` — `data: { reason }`. The internal source is behind/unavailable; updates are paused. It can arrive **before** any snapshot (the source was down at connect — you get no baseline until it recovers) or after (the source dropped). The connection stays open; on recovery the server sends a fresh `snapshot` (which fully resyncs, since odds is latest-state) and resumes live.

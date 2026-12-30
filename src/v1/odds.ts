@@ -3,8 +3,7 @@
  *
  * Returns the latest `current_odds` rows for the contest's underlying
  * upstream game (jsonodds row), keyed by market. One entry per market —
- * `null` for markets the writer hasn't populated yet (or for which the
- * upstream provider doesn't carry odds for this game).
+ * `null` for markets that hold no number made from several bookmakers' prices.
  *
  * Scope: this is **upstream reference odds** — what the broader sports
  * betting market is currently pricing the game at, captured upstream by

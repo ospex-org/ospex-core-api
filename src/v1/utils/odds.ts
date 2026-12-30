@@ -23,8 +23,8 @@
  *     home_odds_american; consumers see over/under names, never the storage
  *     convention.
  *
- * Each shape has a `blend`: how the number was made, where it is a blend of
- * several bookmakers' prices, and null where it is not. It names no bookmaker.
+ * Only a number that is a blend of several bookmakers' prices is served. Its
+ * `blend` says how it was made, and names no bookmaker.
  *
  * None of these shapes carry the game's id. That id is public: it is the
  * `gameId` that `/v1/games` serves, and the key of `GET /v1/games/:gameId/odds`.
@@ -91,7 +91,7 @@ export interface MoneylineOdds extends OddsTimestamps {
   market: 'moneyline';
   awayOddsAmerican: number | null;
   homeOddsAmerican: number | null;
-  blend: TeamBlend | null;
+  blend: TeamBlend;
 }
 
 export interface SpreadOdds extends OddsTimestamps {
@@ -102,7 +102,7 @@ export interface SpreadOdds extends OddsTimestamps {
   homeLine: number | null;
   awayOddsAmerican: number | null;
   homeOddsAmerican: number | null;
-  blend: TeamBlend | null;
+  blend: TeamBlend;
 }
 
 export interface TotalOdds extends OddsTimestamps {
@@ -111,7 +111,7 @@ export interface TotalOdds extends OddsTimestamps {
   line: number | null;
   overOddsAmerican: number | null;
   underOddsAmerican: number | null;
-  blend: TotalBlend | null;
+  blend: TotalBlend;
 }
 
 export type MarketOdds = MoneylineOdds | SpreadOdds | TotalOdds;
@@ -125,41 +125,36 @@ export type MarketOddsRow = Omit<CurrentOddsRow, 'network' | 'jsonodds_id'>;
 export const CURRENT_ODDS_COLUMNS =
   'jsonodds_id, market, line, away_odds_american, home_odds_american, upstream_last_updated, poll_captured_at, changed_at, source, away_p_novig, home_p_novig, away_p_market, home_p_market, sources_at_line, sources_counted, no_number_reason';
 
-function blendFacts(row: MarketOddsRow): BlendFacts | null {
-  if (row.source !== BLEND_SOURCE) return null;
+function blendFacts(row: MarketOddsRow): BlendFacts {
   return { sourcesAtLine: row.sources_at_line, sourcesCounted: row.sources_counted, noNumberReason: row.no_number_reason };
 }
 
-function teamBlend(row: MarketOddsRow): TeamBlend | null {
-  const facts = blendFacts(row);
-  return (
-    facts && {
-      awayFairProbability: row.away_p_novig,
-      homeFairProbability: row.home_p_novig,
-      awayMarketProbability: row.away_p_market,
-      homeMarketProbability: row.home_p_market,
-      ...facts,
-    }
-  );
+function teamBlend(row: MarketOddsRow): TeamBlend {
+  return {
+    awayFairProbability: row.away_p_novig,
+    homeFairProbability: row.home_p_novig,
+    awayMarketProbability: row.away_p_market,
+    homeMarketProbability: row.home_p_market,
+    ...blendFacts(row),
+  };
 }
 
-function totalBlend(row: MarketOddsRow): TotalBlend | null {
-  const facts = blendFacts(row);
-  return (
-    facts && {
-      overFairProbability: row.away_p_novig,
-      underFairProbability: row.home_p_novig,
-      overMarketProbability: row.away_p_market,
-      underMarketProbability: row.home_p_market,
-      ...facts,
-    }
-  );
+function totalBlend(row: MarketOddsRow): TotalBlend {
+  return {
+    overFairProbability: row.away_p_novig,
+    underFairProbability: row.home_p_novig,
+    overMarketProbability: row.away_p_market,
+    underMarketProbability: row.home_p_market,
+    ...blendFacts(row),
+  };
 }
 
 /** Map a raw `current_odds` row to its market-specific public shape. Returns
- * null for an unrecognized market (the table has a CHECK constraint, so this
- * is purely defensive — a future market value never crashes the shape). */
+ * null for a row that is not a blend, which is not served, and for an
+ * unrecognized market (the table has a CHECK constraint, so that is purely
+ * defensive — a future market value never crashes the shape). */
 export function rowToMarketOdds(row: MarketOddsRow): MarketOdds | null {
+  if (row.source !== BLEND_SOURCE) return null;
   const ts: OddsTimestamps = {
     upstreamLastUpdated: row.upstream_last_updated,
     pollCapturedAt: row.poll_captured_at,
@@ -226,7 +221,7 @@ export async function resolveContestJsonoddsId(
 }
 
 /** Read the current odds for one (jsonoddsId, market) and map to the public
- * shape; null when the writer hasn't populated that market. Throws on a query
+ * shape; null when the writer holds no blend for that market. Throws on a query
  * error. */
 export async function fetchMarketSnapshot(
   sb: SupabaseClient,

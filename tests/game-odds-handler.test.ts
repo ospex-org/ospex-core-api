@@ -1,6 +1,7 @@
 import express from 'express';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BLEND_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
 
 interface StoredAnswer {
   data: unknown;
@@ -29,6 +30,7 @@ const STAMPS = {
   upstream_last_updated: '2026-12-09T23:41:12+00:00',
   poll_captured_at: '2026-12-09T23:41:30.412873+00:00',
   changed_at: '2026-12-09T22:58:30.118204+00:00',
+  ...BLEND_COLUMNS,
 };
 const GAME_ROW: StoredAnswer = { data: { jsonodds_id: KEY }, error: null };
 const NO_GAME_ROW: StoredAnswer = { data: null, error: null };
@@ -201,7 +203,7 @@ describe('getGameOddsHandler — the odds read', () => {
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T22:58:30.118204+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'moneyline',
           awayOddsAmerican: 130,
           homeOddsAmerican: -150,
@@ -210,7 +212,7 @@ describe('getGameOddsHandler — the odds read', () => {
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T22:58:30.118204+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'spread',
           awayLine: 3.5,
           homeLine: -3.5,
@@ -221,7 +223,7 @@ describe('getGameOddsHandler — the odds read', () => {
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T22:58:30.118204+00:00',
-          blend: null,
+          blend: TOTAL_BLEND,
           market: 'total',
           line: 224.5,
           overOddsAmerican: -115,
