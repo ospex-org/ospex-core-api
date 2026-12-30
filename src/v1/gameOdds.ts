@@ -9,8 +9,7 @@
  *
  * A market is `null` when the writer holds no blend for it on this network.
  * Inside a market, each price and line is the stored value, or `null` when the
- * stored value is null; it is never replaced with zero. A market of a game to
- * come has no number while its newest read is too old (`utils/readAge.ts`).
+ * stored value is null; it is never replaced with zero.
  *
  * The key is matched exactly. It is never read as a contest id, a games-set
  * number or a slug. The `games` row decides what is known, read through the
@@ -32,7 +31,7 @@ import {
   type SpreadOdds,
   type TotalOdds,
 } from './utils/odds.js';
-import { servedAt } from './utils/readAge.js';
+import { servedAt, type AnswerAt } from './utils/readAge.js';
 
 const ODDS_TABLE = 'current_odds';
 const NETWORK_COLUMN = 'network';
@@ -52,32 +51,33 @@ interface GameOddsResponse {
 }
 
 /**
- * The `current_odds` rows of the game keyed `key` on `network`, as the three markets' shapes; or the read's failure.
- * `startsAt` is the game's start, null where it is not known: a market of a game to come has no number while its newest
- * read is too old.
+ * The `current_odds` rows of the game keyed `key` on `network`, as the three markets' shapes at the moment of the answer;
+ * or the read's failure. `startsAt` is the game's start, null where it is not known: a market of a game to come has no
+ * number while its newest read is too old.
  */
 export async function readGameOdds(
   network: string,
   key: string,
   startsAt: string | null,
-): Promise<{ ok: true; odds: GameOdds } | { ok: false; message: string }> {
+): Promise<{ ok: true; oddsAt: AnswerAt<GameOdds> } | { ok: false; message: string }> {
   const oddsRes = await getSupabase()
     .from(ODDS_TABLE)
     .select(CURRENT_ODDS_COLUMNS)
     .eq(NETWORK_COLUMN, network)
     .eq(GAME_KEY_COLUMN, key);
   if (oddsRes.error) return { ok: false, message: oddsRes.error.message };
-  const odds: GameOdds = { moneyline: null, spread: null, total: null };
-  const now = Date.now();
-  for (const row of oddsRes.data) {
-    const stored = rowToMarketOdds(row);
-    if (stored === null) continue;
-    const shape = servedAt(stored, startsAt, now);
-    if (shape.market === 'moneyline') odds.moneyline = shape;
-    else if (shape.market === 'spread') odds.spread = shape;
-    else odds.total = shape;
-  }
-  return { ok: true, odds };
+  const stored = oddsRes.data.flatMap((row) => rowToMarketOdds(row) ?? []);
+  const oddsAt = (now: number): GameOdds => {
+    const odds: GameOdds = { moneyline: null, spread: null, total: null };
+    for (const market of stored) {
+      const shape = servedAt(market, startsAt, now);
+      if (shape.market === 'moneyline') odds.moneyline = shape;
+      else if (shape.market === 'spread') odds.spread = shape;
+      else odds.total = shape;
+    }
+    return odds;
+  };
+  return { ok: true, oddsAt };
 }
 
 /**
@@ -125,5 +125,5 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
     return;
   }
 
-  res.status(200).json({ gameId: key, odds: read.odds } satisfies GameOddsResponse);
+  res.status(200).json({ gameId: key, odds: read.oddsAt(Date.now()) } satisfies GameOddsResponse);
 }

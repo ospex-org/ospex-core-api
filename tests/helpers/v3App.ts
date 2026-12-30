@@ -5,7 +5,7 @@ import { isRecord } from '../../src/lib/guards.js';
 import { GAME_KEY_COLUMN } from '../../src/v1/utils/gameByKey.js';
 import { COURIER_PLACEHOLDER, startFakeCourier, type CourierResponder, type FakeCourier } from './fakeCourier.js';
 import { startFakeNode, type FakeNode, type NodeWorld } from './fakeNode.js';
-import type { FakePostgrest, FakeReply, CapturedRequest } from './fakePostgrest.js';
+import type { FakePostgrest, FakeReply, CapturedRequest, Hold } from './fakePostgrest.js';
 import { startBook, type Row, type Tables } from './mcpBook.js';
 import { BLEND_COLUMNS } from './blendRow.js';
 
@@ -16,6 +16,8 @@ export interface V3Setup {
   reference?: Tables;
   /** Answers a games-data request itself when it returns a reply. */
   referenceOverride?: (request: CapturedRequest, index: number) => FakeReply | undefined;
+  /** What the answer to a games-data request waits for. */
+  referenceHold?: Hold;
   /** Leaves the courier's or the node's address out of the configuration. */
   notConfigured?: 'courier' | 'node';
   /** Values of the app's configuration that the test sets, over the ones that this helper sets. */
@@ -163,7 +165,7 @@ export async function startV3App(setup: V3Setup): Promise<V3App> {
   const node = await startFakeNode(setup.node);
   const courier = await startFakeCourier(setup.courier);
   const tables: Tables = { ...setup.reference };
-  const database = await startBook(tables, setup.referenceOverride);
+  const database = await startBook(tables, setup.referenceOverride, setup.referenceHold);
   const config = testConfig(database.url, {
     ...(setup.notConfigured === 'node' ? {} : { alchemyRpcUrl: node.url }),
     ...(setup.notConfigured === 'courier' ? {} : { courierUrl: COURIER_PLACEHOLDER }),

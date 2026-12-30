@@ -4,8 +4,6 @@
  * Returns the latest `current_odds` rows for the contest's underlying
  * upstream game (jsonodds row), keyed by market. One entry per market —
  * `null` for markets that hold no number made from several bookmakers' prices.
- * They are read as `GET /v1/games/:gameId/odds` reads them (`readGameOdds`), so
- * a market of a game to come has no number while its newest read is too old.
  *
  * Scope: this is **upstream reference odds** — what the broader sports
  * betting market is currently pricing the game at, captured upstream by
@@ -139,7 +137,7 @@ export async function getCurrentOddsHandler(req: Request, res: Response): Promis
   const response: ContestOddsResponse = {
     contestId,
     jsonoddsId,
-    odds: read.odds,
+    odds: read.oddsAt(Date.now()),
   };
   res.status(200).json(response);
 }

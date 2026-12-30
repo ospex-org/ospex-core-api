@@ -2,6 +2,7 @@ import { logger } from '../lib/logger.js';
 import { readGameOdds } from '../v1/gameOdds.js';
 import { resolveTeams } from '../v1/games.js';
 import { findGameByKey, GAME_KEY_COLUMN, GAME_START_COLUMN, startOf } from '../v1/utils/gameByKey.js';
+import type { AnswerAt } from '../v1/utils/readAge.js';
 import type { Reference, ReferenceWhy, Shown } from './wire.js';
 
 const REFERENCE_COLUMNS = `${GAME_KEY_COLUMN}, ${GAME_START_COLUMN}, sport, home_team_id, away_team_id`;
@@ -13,10 +14,10 @@ export interface NamedGame {
   league: string;
 }
 
-/** Reads a game's reference odds by its seat-3 key, for the game the chain names. */
-export type ReferenceReader = (key: string, game: NamedGame) => Promise<Shown<Reference, ReferenceWhy>>;
+/** Reads a game's reference odds by its seat-3 key, for the game the chain names, as they are at the moment of the answer. */
+export type ReferenceReader = (key: string, game: NamedGame) => Promise<Shown<AnswerAt<Reference>, ReferenceWhy>>;
 
-function notShown(why: ReferenceWhy): Shown<Reference, ReferenceWhy> {
+function notShown(why: ReferenceWhy): Shown<never, ReferenceWhy> {
   return { shown: false, why };
 }
 
@@ -44,7 +45,7 @@ export function referenceReader(network: string): ReferenceReader {
         logger.warn({ err: odds.message }, 'v3 reference: odds not read');
         return notShown('read-failed');
       }
-      return { shown: true, value: odds.odds };
+      return { shown: true, value: odds.oddsAt };
     } catch (err) {
       logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'v3 reference: read failed');
       return notShown('read-failed');

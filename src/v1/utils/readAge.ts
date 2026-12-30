@@ -1,18 +1,12 @@
-/**
- * How old the newest read of a market may be for its number to be served.
- *
- * Every way that serves the number of a game to come goes through here:
- * `GET /v1/games/:gameId/odds`, `GET /v1/contests/:contestId/odds`, the
- * reference odds of `GET /v1/markets`, the odds stream, and the standing number
- * of `GET /v1/analytics/odds-history/:contestId`.
- *
- * The age is worked out when a number is served, and nothing is stored for it.
- * The next read of the market brings its number back.
- */
-
 import type { MarketOdds, TeamBlend, TotalBlend } from './odds.js';
 
-/** The most seconds since the newest read of a market at which its number is served while its game is to come. */
+/**
+ * The most seconds since the newest read of a market at which its number is served while its game is to come.
+ *
+ * Every way that serves such a number goes by it: `GET /v1/games/:gameId/odds`, `GET /v1/contests/:contestId/odds`, the
+ * reference odds of `GET /v1/markets`, the odds stream, and the standing number of
+ * `GET /v1/analytics/odds-history/:contestId`. The age is worked out when a number is served, and nothing is stored for it.
+ */
 export const MAX_READ_AGE_SECONDS = 186;
 
 /** Why a market of a game to come has no number while its newest read is older than that. No stored row gives this reason. */
@@ -37,11 +31,22 @@ const NO_TOTAL_BLEND: TotalBlend = {
 };
 
 /**
+ * What an answer made at `now` holds. A read that finds a game's numbers hands on one of these and not the numbers, so that
+ * none is served without its age. The way that answers calls it after its last wait, with the time of that moment.
+ */
+export type AnswerAt<T> = (now: number) => T;
+
+/** The first moment at which a read is too old, in milliseconds; NaN for a time that cannot be read. */
+export function tooOldFrom(readAt: string): number {
+  return Date.parse(readAt) + FIRST_MS_TOO_OLD;
+}
+
+/**
  * The milliseconds from `now` until a read is too old, and 0 once it is. A time that cannot be read is too old. It is
  * never longer than for a read of this moment, also where the clock is behind the time of the read.
  */
 export function msUntilTooOld(readAt: string, now: number): number {
-  const left = Date.parse(readAt) + FIRST_MS_TOO_OLD - now;
+  const left = tooOldFrom(readAt) - now;
   return left > 0 ? Math.min(left, FIRST_MS_TOO_OLD) : 0;
 }
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import { BLEND_COLUMNS, HELD_BACK_TOTAL_BLEND, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
 import { setClock } from './helpers/clock.js';
+import { answerOf } from './helpers/routeAnswer.js';
 
 const supabaseMock = vi.hoisted(() => ({ getSupabase: vi.fn() }));
 const envMock = vi.hoisted(() => ({
@@ -111,14 +112,12 @@ describe('GET /v1/contests/:contestId/odds and the age of the newest read', () =
     ...BLEND_COLUMNS,
   };
 
-  async function ask(moment: string, games: MockResponse): Promise<FakeRes> {
+  async function ask(moment: string, games: MockResponse): Promise<{ status: number; body: unknown }> {
     setClock(moment);
     supabaseMock.getSupabase.mockReturnValue(
       makeSupabase({ contests: { data: { jsonodds_id: 'jo-abc' }, error: null }, games, current_odds: { data: [TOTAL_ROW], error: null } }),
     );
-    const res = makeRes();
-    await getCurrentOddsHandler(makeReq({ contestId: '42' }), res as unknown as Response);
-    return res;
+    return answerOf('/v1/contests/:contestId/odds', getCurrentOddsHandler, '/v1/contests/42/odds');
   }
   const GAME: MockResponse = { data: { jsonodds_id: 'jo-abc', match_time: START }, error: null };
 
@@ -129,15 +128,15 @@ describe('GET /v1/contests/:contestId/odds and the age of the newest read', () =
     ['the number at 186 seconds for a game without a row', LAST_MOMENT, { data: null, error: null }, SERVED],
     ['no number after that for a game without a row', TOO_OLD, { data: null, error: null }, HELD_BACK],
   ])('serves %s', async (_name, moment, games, total) => {
-    const res = await ask(moment, games);
-    expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ contestId: '42', jsonoddsId: 'jo-abc', odds: { moneyline: null, spread: null, total } });
+    const answer = await ask(moment, games);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ contestId: '42', jsonoddsId: 'jo-abc', odds: { moneyline: null, spread: null, total } });
   });
 
   it('answers 500 when the start of the game cannot be read, and never a number of an unknown age', async () => {
-    const res = await ask(LAST_MOMENT, { data: null, error: { message: 'a made-up database failure' } });
-    expect(res.statusCode).toBe(500);
-    expect(res.body).toEqual({ error: 'Failed to fetch odds.', code: 'INTERNAL_ERROR' });
+    const answer = await ask(LAST_MOMENT, { data: null, error: { message: 'a made-up database failure' } });
+    expect(answer.status).toBe(500);
+    expect(answer.body).toEqual({ error: 'Failed to fetch odds.', code: 'INTERNAL_ERROR' });
   });
 });
 

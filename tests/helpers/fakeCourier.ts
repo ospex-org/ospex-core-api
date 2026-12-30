@@ -24,6 +24,8 @@ export interface CourierReply {
   headers?: Record<string, string>;
   hang?: boolean;
   delayMs?: number;
+  /** What the answer waits for. */
+  after?: Promise<void>;
 }
 
 export type CourierResponder = (req: CourierRequest, index: number) => CourierReply;
@@ -84,7 +86,8 @@ export async function startFakeCourier(respond: CourierResponder): Promise<FakeC
       res.writeHead(status, headers);
       res.end(body);
     };
-    if (reply.delayMs === undefined) send();
+    if (reply.after !== undefined) void reply.after.then(send);
+    else if (reply.delayMs === undefined) send();
     else setTimeout(send, reply.delayMs).unref();
   };
 
