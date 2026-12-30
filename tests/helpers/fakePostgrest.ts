@@ -61,6 +61,9 @@ export interface FakeReply {
 
 export type Responder = (req: CapturedRequest, index: number) => FakeReply;
 
+/** What the answer to a request waits for, or nothing. */
+export type Hold = (req: CapturedRequest) => Promise<void> | undefined;
+
 export interface FakePostgrest {
   url: string;
   requests: CapturedRequest[];
@@ -185,8 +188,9 @@ export function applyPage(rows: readonly unknown[], params: URLSearchParams): un
  *
  * `respond` is called per request with the captured request and its 0-based
  * index, so a test can hand out successive pages or fail a specific call.
+ * `hold` can keep an answer back until something else has happened.
  */
-export async function startFakePostgrest(respond: Responder): Promise<FakePostgrest> {
+export async function startFakePostgrest(respond: Responder, hold?: Hold): Promise<FakePostgrest> {
   const requests: CapturedRequest[] = [];
 
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
@@ -218,11 +222,15 @@ export async function startFakePostgrest(respond: Responder): Promise<FakePostgr
 
     if (reply.hang === true) return;
 
-    const status = reply.status ?? 200;
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (reply.contentRange !== undefined) headers['content-range'] = reply.contentRange;
-    res.writeHead(status, headers);
-    res.end(JSON.stringify(reply.body ?? []));
+    const send = (): void => {
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (reply.contentRange !== undefined) headers['content-range'] = reply.contentRange;
+      res.writeHead(reply.status ?? 200, headers);
+      res.end(JSON.stringify(reply.body ?? []));
+    };
+    const held = hold?.(captured);
+    if (held === undefined) send();
+    else void held.then(send);
   };
 
   const server: Server = createServer(handler);

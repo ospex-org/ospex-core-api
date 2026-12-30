@@ -39,6 +39,7 @@ import { loadConfig } from '../../lib/env.js';
 import { logger } from '../../lib/logger.js';
 import { getSupabase } from '../../lib/supabase.js';
 import type { ApiError } from '../../middleware/errorHandler.js';
+import { readGameStart } from '../utils/gameByKey.js';
 import {
   fetchMarketSnapshot,
   isOddsMarket,
@@ -46,13 +47,20 @@ import {
   type MarketOdds,
   type OddsMarket,
 } from '../utils/odds.js';
+import { hasStarted, msUntilTooOld, READ_TOO_OLD, servedAt, tooOldFrom } from '../utils/readAge.js';
 import { registerStream, release } from './connections.js';
 import { HEARTBEAT_MS, acquireStreamSlot, makeShedIfSlow } from './common.js';
 import { getOddsHub, type OddsSubscriber } from './oddsHub.js';
 import { initSse, writeComment, writeEvent } from './sse.js';
 
-// Backoff between baseline-snapshot retries after a query failure.
-const SNAPSHOT_RETRY_MS = 2_000;
+/** How long after a failed read of the baseline snapshot, or of a game's start, it is tried again. */
+const READ_RETRY_MS = 2_000;
+
+/** How long before a number's limit, or the end of what it stands on after that, its game's start is read again, so that the answer is there in time. */
+const START_READ_LEAD_MS = 10_000;
+
+/** How long a read of a game's start may go unanswered until another one is begun. */
+const START_READ_PATIENCE_MS = 10_000;
 
 type LiveKind = 'change' | 'refresh';
 
@@ -77,6 +85,21 @@ function newerOf(newest: RowTimes, row: RowTimes): RowTimes {
   return isLate(row, newest) ? newest : row;
 }
 
+/**
+ * Opens the stream of one market of a contest.
+ *
+ * The number of a game to come is withdrawn once its newest read is too old (`MAX_READ_AGE_SECONDS`), and no row changes
+ * at that moment. So a timer is set with each number that is sent. At the limit it sends the same row as a `change` without
+ * its number, also while the stream is `degraded`. The watermark stays at the row, and the next read of it brings the number
+ * back as a `change`, though the row itself is only read again.
+ *
+ * Where the game's start will have passed by the limit, the start is read again shortly before. The number stays only where
+ * such a read has answered by the limit, and says that the game has started. A read that fails or has not answered counts as
+ * not started: it is tried again until it answers, and the number of a game that has started then comes back as a `change`.
+ *
+ * Past the limit a read of the start is good for as long as a read of a number is, from when it was asked, since a start can
+ * still be moved to later. The next one is begun before that ends. Where none has answered by then, the number is withdrawn.
+ */
 export async function getOddsStreamHandler(req: Request, res: Response): Promise<void> {
   const contestId = String(req.query.contestId ?? '');
   if (!/^\d+$/.test(contestId)) {
@@ -98,6 +121,8 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   let sub: OddsSubscriber | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let limitTimer: ReturnType<typeof setTimeout> | undefined;
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   // Set once the stream is open (after initSse); a graceful shutdown invokes it
   // to end the response. No-op until then, so a disconnect during the pre-stream
@@ -108,6 +133,8 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     closed = true;
     if (heartbeat) clearInterval(heartbeat);
     if (retryTimer) clearTimeout(retryTimer);
+    clearTimeout(limitTimer);
+    clearTimeout(startTimer);
     if (sub) getOddsHub().unsubscribe(sub);
     release(ip);
     deregisterStream();
@@ -172,6 +199,13 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   let bufferedOdds: MarketOdds | undefined;
   let buffered = BEFORE_ANY_ROW;
   let bufferedChange = BEFORE_ANY_ROW;
+  let sentRow: MarketOdds | null = null;
+  let sentHeldBack = false;
+  let startsAt: string | null = null;
+  let startReadAt = Number.NEGATIVE_INFINITY;
+  let startReads = 0;
+  let newestAnswered = 0;
+  let nextStartReadAt = Number.NEGATIVE_INFINITY;
 
   const shedIfSlow = makeShedIfSlow(res, (pending) =>
     logger.warn({ contestId, market, pending }, 'odds stream: shedding slow client (backpressure)'),
@@ -183,14 +217,74 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     writeEvent(res, 'degraded', { reason });
   };
 
+  const send = (event: 'snapshot' | LiveKind, row: MarketOdds | null): void => {
+    const odds = row === null ? null : servedNow(row, Date.now());
+    const heldBack = odds !== null && isWithdrawn(odds);
+    const goesOrComesBack = heldBack !== sentHeldBack;
+    sentRow = row;
+    sentHeldBack = heldBack;
+    writeEvent(res, event === 'refresh' && goesOrComesBack ? 'change' : event, { contestId, market, odds });
+    setAgeTimers();
+    shedIfSlow();
+  };
+
+  const msOfStartFor = (row: MarketOdds, now: number): number =>
+    startReadAt < tooOldFrom(row.pollCapturedAt) - START_READ_LEAD_MS ? 0 : msUntilTooOld(startReadAt, now);
+  const servedNow = (row: MarketOdds, now: number): MarketOdds => servedAt(row, msOfStartFor(row, now) > 0 ? startsAt : null, now);
+  const isWithdrawn = (odds: MarketOdds): boolean => odds.blend.noNumberReason === READ_TOO_OLD;
+
+  const setAgeTimers = (): void => {
+    clearTimeout(limitTimer);
+    clearTimeout(startTimer);
+    if (sentRow === null || sentRow.blend.noNumberReason !== null) return;
+    const now = Date.now();
+    const [ofNumber, ofStart] = [msUntilTooOld(sentRow.pollCapturedAt, now), msOfStartFor(sentRow, now)];
+    const left = ofNumber > 0 ? ofNumber : ofStart;
+    if (left > 0) {
+      limitTimer = setTimeout(judgeAgain, left);
+      limitTimer.unref?.();
+    }
+    if (!hasStarted(startsAt, now + left)) return;
+    const wait = Math.max(ofNumber, ofStart) - START_READ_LEAD_MS;
+    startTimer = setTimeout(() => void readStartAgain(), Math.max(wait, nextStartReadAt - now, 0));
+    startTimer.unref?.();
+  };
+
+  const judgeAgain = (): void => {
+    if (closed || sentRow === null) return;
+    if (isWithdrawn(servedNow(sentRow, Date.now())) === sentHeldBack) setAgeTimers();
+    else send('change', sentRow);
+  };
+
+  const readStart = async (): Promise<void> => {
+    startReads += 1;
+    const [thisRead, askedAt] = [startReads, Date.now()];
+    const start = await readGameStart(net, jid);
+    if (!start.ok) throw new Error(start.message);
+    if (thisRead < newestAnswered) return;
+    [startsAt, startReadAt, newestAnswered] = [start.startsAt, askedAt, thisRead];
+    nextStartReadAt = Number.NEGATIVE_INFINITY;
+  };
+
+  const readStartAgain = async (): Promise<void> => {
+    nextStartReadAt = Date.now() + START_READ_PATIENCE_MS;
+    setAgeTimers();
+    try {
+      await readStart();
+    } catch (err) {
+      nextStartReadAt = Date.now() + READ_RETRY_MS;
+      logger.warn({ err: err instanceof Error ? err.message : String(err), contestId, market }, 'odds stream: game start query failed');
+    }
+    judgeAgain();
+  };
+
   // Emit a live delta iff it's newer than the last thing we emitted — the
   // convergence + dedup guard.
   const emitLive = (kind: LiveKind, odds: MarketOdds): void => {
     const times = timesOf(odds);
     if (isLate(times, emitted)) return;
     emitted = times;
-    writeEvent(res, kind, { contestId, market, odds });
-    shedIfSlow();
+    send(kind, odds);
   };
 
   // Coalesce into the single buffer slot: keep the newest odds, and separately
@@ -233,7 +327,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       void runSnapshot();
-    }, SNAPSHOT_RETRY_MS);
+    }, READ_RETRY_MS);
     retryTimer.unref?.();
   };
 
@@ -259,7 +353,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
         ok = true;
         let odds: MarketOdds | null = null;
         try {
-          odds = await fetchMarketSnapshot(sb, net, jid, market);
+          [, odds] = await Promise.all([readStart(), fetchMarketSnapshot(sb, net, jid, market)]);
         } catch (err) {
           ok = false;
           logger.error({ err: err instanceof Error ? err.message : String(err), contestId, market }, 'odds stream: snapshot query failed');
@@ -272,8 +366,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
           // row as newer than the (reset) watermark and resurrect it, breaking
           // the latest-state contract.
           if (odds) emitted = newerOf(emitted, timesOf(odds));
-          writeEvent(res, 'snapshot', { contestId, market, odds: odds ?? null });
-          shedIfSlow();
+          send('snapshot', odds);
           live = true;
           // "Clean" recovery = the source stayed healthy across this whole
           // snapshot: not degraded now AND no flap raised `needsResnapshot`

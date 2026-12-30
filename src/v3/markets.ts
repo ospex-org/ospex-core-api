@@ -2,6 +2,7 @@ import { marketOfScorer } from '../lib/bettingSet.js';
 import { logger } from '../lib/logger.js';
 import { LANDING_DELAY, levelsOf } from '../mcp/book.js';
 import { cleanName, sideOfPosition } from '../mcp/words.js';
+import type { AnswerAt } from '../v1/utils/readAge.js';
 import type { CourierClient, CourierRead, ListedMarket, MarketList, MarketPage } from './courier.js';
 import { beforeDeadline } from './deadline.js';
 import {
@@ -114,7 +115,7 @@ function identityShown(identity: ChainIdentity): Identity {
   };
 }
 
-async function referenceOf(identity: Decoded<ChainIdentity>, reads: V3Reads): Promise<Shown<Reference, ReferenceWhy>> {
+async function referenceOf(identity: Decoded<ChainIdentity>, reads: V3Reads): Promise<Shown<AnswerAt<Reference>, ReferenceWhy>> {
   if (!identity.ok) return { shown: false, why: 'read-failed' };
   const key = referenceKeyOf(identity.value);
   if (key === undefined) return { shown: false, why: 'no-seat-3-key' };
@@ -212,24 +213,25 @@ async function marketsOf(gameId: bigint, courier: CourierClient): Promise<Shown<
   };
 }
 
-async function gameOf(row: OpenRow, identity: Decoded<ChainIdentity>, reads: V3Reads): Promise<Game> {
+async function gameOf(row: OpenRow, identity: Decoded<ChainIdentity>, reads: V3Reads): Promise<AnswerAt<Game>> {
   const [reference, markets] = await Promise.all([referenceOf(identity, reads), marketsOf(row.gameId, reads.courier)]);
-  return {
+  return (now) => ({
     gameId: row.gameId.toString(),
     league: cleanName(row.league),
     status: row.status,
     start: row.start.toString(),
     closesAt: (row.start + row.window).toString(),
     identity: identity.ok ? { shown: true, value: identityShown(identity.value) } : { shown: false, why: chainWhy(identity.why) },
-    reference,
+    reference: reference.shown ? { shown: true, value: reference.value(now) } : reference,
     markets,
-  };
+  });
 }
 
 /**
  * The open games at one block, H, and each shown game's markets from the courier's book. H is the latest block, or the
  * cursor's, which must still have its hash. At most four pages of the open list are read and ten games shown; what is
- * past them is counted, with the cursor that reads it at the same H.
+ * past them is counted, with the cursor that reads it at the same H. The age of the reference odds is judged once every
+ * read is done.
  */
 export async function readMarkets(request: MarketsRequest, reads: V3Reads): Promise<MarketsAnswer> {
   const anchor = await anchorOf(request, reads);
@@ -252,8 +254,9 @@ export async function readMarkets(request: MarketsRequest, reads: V3Reads): Prom
   const rowsNotRead = total > position + BigInt(rows.length) ? total - position - BigInt(rows.length) : 0n;
 
   const identities = shown.length === 0 ? [] : await reads.chain.call(at, shown.map((g) => gamesCall('getGameIdentity', [g.row.gameId])));
-  const games = await Promise.all(shown.map((g, i) => gameOf(g.row, decoded(identities[i], identityOf), reads)));
+  const gamesAt = await Promise.all(shown.map((g, i) => gameOf(g.row, decoded(identities[i], identityOf), reads)));
 
+  const now = Date.now();
   const firstNotShown = listed[MAX_GAMES_SHOWN];
   const continueAt = firstNotShown !== undefined ? firstNotShown.index : next < total ? next : null;
   const listing: MarketsListing = {
@@ -264,7 +267,7 @@ export async function readMarkets(request: MarketsRequest, reads: V3Reads): Prom
     openTotal: total.toString(),
     rowsRead: rows.length,
     notListed,
-    games,
+    games: gamesAt.map((gameAt) => gameAt(now)),
     gamesNotShown: listed.length - shown.length,
     rowsNotRead: Number(rowsNotRead),
     ...(stopped === undefined ? {} : { stopped }),

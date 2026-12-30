@@ -21,6 +21,12 @@ import { getSupabase } from '../../lib/supabase.js';
 /** The `games` column that holds a game's key. */
 export const GAME_KEY_COLUMN = 'jsonodds_id';
 
+/**
+ * The `games` column that holds the start up to which the writer reads a game's
+ * numbers. `matchTime` on `GET /v1/games` can be earlier.
+ */
+export const GAME_START_COLUMN = 'match_time';
+
 const GAMES_TABLE = 'games';
 const NETWORK_COLUMN = 'network';
 const NULL_CHARACTER = '\u0000';
@@ -49,4 +55,17 @@ export async function findGameByKey(network: string, key: string, columns: strin
   const row: unknown = result.data;
   if (!isRecord(row) || row[GAME_KEY_COLUMN] !== key) return { status: 'not-found' };
   return { status: 'found', row };
+}
+
+/** The start in a `games` row that was read with {@link GAME_START_COLUMN}; null where it holds none. */
+export function startOf(row: Record<string, unknown>): string | null {
+  const start = row[GAME_START_COLUMN];
+  return typeof start === 'string' ? start : null;
+}
+
+/** When the game whose key is `key` starts, null where no row says it; or the read's failure. */
+export async function readGameStart(network: string, key: string): Promise<{ ok: true; startsAt: string | null } | { ok: false; message: string }> {
+  const game = await findGameByKey(network, key, `${GAME_KEY_COLUMN}, ${GAME_START_COLUMN}`);
+  if (game.status === 'failed') return { ok: false, message: `games start read failed: ${game.message}` };
+  return { ok: true, startsAt: game.status === 'found' ? startOf(game.row) : null };
 }

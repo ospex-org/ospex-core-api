@@ -30,6 +30,26 @@ export const TOTAL_BLEND = {
   ...COUNTS,
 };
 
+const NO_COUNTS = { sourcesAtLine: null, sourcesCounted: null, noNumberReason: 'last read too old' };
+
+/** The `blend` of a moneyline or a spread whose number is held back because its newest read is too old. */
+export const HELD_BACK_TEAM_BLEND = {
+  awayFairProbability: null,
+  homeFairProbability: null,
+  awayMarketProbability: null,
+  homeMarketProbability: null,
+  ...NO_COUNTS,
+};
+
+/** The `blend` of a total whose number is held back because its newest read is too old. */
+export const HELD_BACK_TOTAL_BLEND = {
+  overFairProbability: null,
+  underFairProbability: null,
+  overMarketProbability: null,
+  underMarketProbability: null,
+  ...NO_COUNTS,
+};
+
 /** The same columns of a row that holds one feed's price. */
 export const ONE_FEED_COLUMNS = {
   source: 'one-feed',

@@ -14,7 +14,9 @@ import { loadConfig } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
 import { getSupabase } from '../lib/supabase.js';
 import type { ApiError } from '../middleware/errorHandler.js';
+import { readGameStart } from './utils/gameByKey.js';
 import { BLEND_SOURCE, type OddsMarket } from './utils/odds.js';
+import { isHeldBack, type AnswerAt } from './utils/readAge.js';
 
 const MARKETS: readonly OddsMarket[] = ['moneyline', 'spread', 'total'];
 const FIRST_COLUMNS = 'market, line, away_odds_american, home_odds_american, captured_at';
@@ -103,16 +105,15 @@ async function readFirst(sb: SupabaseClient, jsonoddsId: string): Promise<BlendR
   });
 }
 
-/** The blends that stand on the board now. Throws on a failed read. */
-async function readStanding(sb: SupabaseClient, network: string, jsonoddsId: string): Promise<BlendRow[]> {
-  const { data, error } = await sb
-    .from('current_odds')
-    .select(STANDING_COLUMNS)
-    .eq('network', network)
-    .eq('jsonodds_id', jsonoddsId)
-    .eq('source', BLEND_SOURCE);
+/** The blends that stand on the board, at an answer without those held back for the age of their read. Throws on a failed read. */
+async function readStanding(sb: SupabaseClient, network: string, jsonoddsId: string): Promise<AnswerAt<BlendRow[]>> {
+  const [start, { data, error }] = await Promise.all([
+    readGameStart(network, jsonoddsId),
+    sb.from('current_odds').select(STANDING_COLUMNS).eq('network', network).eq('jsonodds_id', jsonoddsId).eq('source', BLEND_SOURCE),
+  ]);
+  if (!start.ok) throw new Error(start.message);
   if (error) throw new Error(`current_odds read failed: ${error.message}`);
-  return data as BlendRow[];
+  return (now) => (data as BlendRow[]).filter((row) => !isHeldBack(row.captured_at, start.startsAt, now));
 }
 
 function movementOf(opener: SidedSnapshot, current: SidedSnapshot): OddsHistoryResponse['lineMovement'] {
@@ -186,8 +187,8 @@ export async function getOddsHistoryHandler(req: Request, res: Response): Promis
   }
 
   try {
-    const [first, standing] = await Promise.all([readFirst(sb, jsonoddsId), readStanding(sb, config.network, jsonoddsId)]);
-    const [opener, current] = [snapshotOf(first), snapshotOf(standing)];
+    const [first, standingAt] = await Promise.all([readFirst(sb, jsonoddsId), readStanding(sb, config.network, jsonoddsId)]);
+    const [opener, current] = [snapshotOf(first), snapshotOf(standingAt(Date.now()))];
     const body: OddsHistoryResponse = {
       contestId: contestId.toString(),
       jsonoddsId,

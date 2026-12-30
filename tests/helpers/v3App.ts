@@ -5,7 +5,7 @@ import { isRecord } from '../../src/lib/guards.js';
 import { GAME_KEY_COLUMN } from '../../src/v1/utils/gameByKey.js';
 import { COURIER_PLACEHOLDER, startFakeCourier, type CourierResponder, type FakeCourier } from './fakeCourier.js';
 import { startFakeNode, type FakeNode, type NodeWorld } from './fakeNode.js';
-import type { FakePostgrest, FakeReply, CapturedRequest } from './fakePostgrest.js';
+import type { FakePostgrest, FakeReply, CapturedRequest, Hold } from './fakePostgrest.js';
 import { startBook, type Row, type Tables } from './mcpBook.js';
 import { BLEND_COLUMNS } from './blendRow.js';
 
@@ -16,6 +16,8 @@ export interface V3Setup {
   reference?: Tables;
   /** Answers a games-data request itself when it returns a reply. */
   referenceOverride?: (request: CapturedRequest, index: number) => FakeReply | undefined;
+  /** What the answer to a games-data request waits for. */
+  referenceHold?: Hold;
   /** Leaves the courier's or the node's address out of the configuration. */
   notConfigured?: 'courier' | 'node';
   /** Values of the app's configuration that the test sets, over the ones that this helper sets. */
@@ -55,6 +57,7 @@ export const SIXERS = 'Philadelphia 76ers';
 const HAWKS_ID = 'team-hawks';
 const SIXERS_ID = 'team-76ers';
 const NETWORK = 'polygon';
+const GAMES_START = '2026-12-05T00:00:00+00:00';
 
 /** Game 470's games-data rows: its games row, its two teams and its three markets' odds, as they were served on 12/4. */
 export function reference470(): Tables {
@@ -74,7 +77,7 @@ export function reference470(): Tables {
     ...BLEND_COLUMNS,
   });
   return {
-    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_470, sport: 'nba', home_team_id: HAWKS_ID, away_team_id: SIXERS_ID }],
+    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_470, match_time: GAMES_START, sport: 'nba', home_team_id: HAWKS_ID, away_team_id: SIXERS_ID }],
     teams: [
       { id: HAWKS_ID, name: HAWKS, abbrev: 'ATL' },
       { id: SIXERS_ID, name: SIXERS, abbrev: 'PHI' },
@@ -113,7 +116,7 @@ export function reference472(): Tables {
     ...BLEND_COLUMNS,
   });
   return {
-    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_472, sport: 'nhl', home_team_id: 'team-islanders', away_team_id: 'team-sharks' }],
+    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_472, match_time: GAMES_START, sport: 'nhl', home_team_id: 'team-islanders', away_team_id: 'team-sharks' }],
     teams: [
       { id: 'team-islanders', name: ISLANDERS, abbrev: 'NYI' },
       { id: 'team-sharks', name: SHARKS, abbrev: 'SJ' },
@@ -162,7 +165,7 @@ export async function startV3App(setup: V3Setup): Promise<V3App> {
   const node = await startFakeNode(setup.node);
   const courier = await startFakeCourier(setup.courier);
   const tables: Tables = { ...setup.reference };
-  const database = await startBook(tables, setup.referenceOverride);
+  const database = await startBook(tables, setup.referenceOverride, setup.referenceHold);
   const config = testConfig(database.url, {
     ...(setup.notConfigured === 'node' ? {} : { alchemyRpcUrl: node.url }),
     ...(setup.notConfigured === 'courier' ? {} : { courierUrl: COURIER_PLACEHOLDER }),

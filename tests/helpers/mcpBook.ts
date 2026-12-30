@@ -15,6 +15,7 @@ import {
   type CapturedRequest,
   type FakePostgrest,
   type FakeReply,
+  type Hold,
 } from './fakePostgrest.js';
 
 export const NETWORK = 'polygon';
@@ -164,6 +165,8 @@ export function fillRow(over: Row = {}): Row {
 }
 
 export interface Tables {
+  contests?: Row[];
+  odds_history?: Row[];
   contests_effective?: Row[];
   speculations?: Row[];
   commitments?: Row[];
@@ -188,6 +191,7 @@ export function tableOf(request: CapturedRequest): string {
 export async function startBook(
   tables: Tables,
   override?: (request: CapturedRequest, index: number) => FakeReply | undefined,
+  hold?: Hold,
 ): Promise<FakePostgrest> {
   return startFakePostgrest((request, index) => {
     const forced = override?.(request, index);
@@ -208,7 +212,7 @@ export async function startBook(
       };
     }
     return { body: page };
-  });
+  }, hold);
 }
 
 /** The config the connector's modules read, pointed at a fake. */

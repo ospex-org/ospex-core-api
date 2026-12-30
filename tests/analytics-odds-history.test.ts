@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Request, Response } from 'express';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setClock } from './helpers/clock.js';
 import { applyFilters, applyPage, startFakePostgrest, type FakePostgrest } from './helpers/fakePostgrest.js';
 
 const supabaseMock = vi.hoisted(() => ({ getSupabase: vi.fn() }));
@@ -20,8 +21,12 @@ const CONTESTS: Row[] = [
 ];
 const at = (clock: string): string => `2026-12-28T${clock}:00+00:00`;
 
+const GAMES: Row[] = [{ network: 'polygon', jsonodds_id: GAME, match_time: at('23:00') }];
+
 let fake: FakePostgrest | undefined;
+beforeEach(() => setClock(at('18:03')));
 afterEach(async () => {
+  vi.useRealTimers();
   await fake?.close();
   fake = undefined;
 });
@@ -50,7 +55,7 @@ async function ask(tables: Tables, contestId = '105', broken?: string): Promise<
   fake = await startFakePostgrest(({ path, params }) => {
     const table = path.split('/').at(-1) ?? '';
     if (table === broken) return { status: 500, body: { message: 'a made-up database failure', code: 'XX000' } };
-    const rows = applyPage(applyFilters({ contests: CONTESTS, ...tables }[table] ?? [], params), params) as Row[];
+    const rows = applyPage(applyFilters({ contests: CONTESTS, games: GAMES, ...tables }[table] ?? [], params), params) as Row[];
     return { body: rows.map((row) => selected(row, params.get('select') ?? '')) };
   });
   supabaseMock.getSupabase.mockReturnValue(createClient(fake.url, 'a-made-up-key'));
@@ -154,7 +159,32 @@ describe('GET /v1/analytics/odds-history/:contestId', () => {
     expect(body).toEqual({ contestId: '105', jsonoddsId: GAME, opener: { capturedAt: null }, current: { capturedAt: null }, lineMovement: {} });
   });
 
-  it.each(['contests', 'odds_history', 'current_odds'])('answers 500 when the read of %s fails, and never an empty snapshot', async (broken) => {
+  it('leaves out the standing number of a game to come once its newest read is more than 186 seconds old, and never the first one', async () => {
+    const tables = {
+      odds_history: [first('12:00', 'total', 224.5, -110, -110), first('12:30', 'moneyline', null, 130, -150)],
+      current_odds: [standing('18:00', 'total', 226, -105, -115), standing('18:05', 'moneyline', null, 147, -175)],
+    };
+    const wanted = (current: Row, lineMovement: Row): Row => ({
+      contestId: '105',
+      jsonoddsId: GAME,
+      opener: { capturedAt: at('12:00'), moneyline: { awayOdds: 2.3, homeOdds: 1.66666 }, total: { line: 224.5, overOdds: 1.90909, underOdds: 1.90909 } },
+      current: { moneyline: { awayOdds: 2.47, homeOdds: 1.57142 }, ...current },
+      lineMovement,
+    });
+    const both = wanted(
+      { capturedAt: at('18:00'), total: { line: 226, overOdds: 1.95238, underOdds: 1.86956 } },
+      { total: { opened: 224.5, current: 226, moved: 1.5 } },
+    );
+    const seen: unknown[] = [];
+    for (const moment of ['2026-12-28T18:03:06.000Z', '2026-12-28T18:03:06.001Z', '2026-12-28T23:00:00.000Z']) {
+      setClock(moment);
+      seen.push((await ask(tables)).body);
+      await fake?.close();
+    }
+    expect(seen).toEqual([both, wanted({ capturedAt: at('18:05') }, {}), both]);
+  });
+
+  it.each(['contests', 'games', 'odds_history', 'current_odds'])('answers 500 when the read of %s fails, and never an empty snapshot', async (broken) => {
     const { status, body } = await ask({ odds_history: [], current_odds: [] }, '105', broken);
     expect([status, body['code']]).toEqual([500, 'INTERNAL_ERROR']);
   });

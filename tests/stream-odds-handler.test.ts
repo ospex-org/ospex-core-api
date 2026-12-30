@@ -13,7 +13,8 @@ import type { Request, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OddsHub, OddsSubscriber, OddsSubscriberCallbacks } from '../src/v1/stream/oddsHub.js';
 import type { MarketOdds, OddsMarket } from '../src/v1/utils/odds.js';
-import { BLEND_COLUMNS, ONE_FEED_COLUMNS, TEAM_BLEND } from './helpers/blendRow.js';
+import { BLEND_COLUMNS, HELD_BACK_TOTAL_BLEND, ONE_FEED_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
+import { setClock } from './helpers/clock.js';
 
 const T1 = '2026-05-20T12:00:00.000Z';
 const T2 = '2026-05-20T12:00:30.000Z';
@@ -25,23 +26,42 @@ const sbMock = vi.hoisted(() => {
     contest: { data: unknown; error: unknown };
     odds: { data: unknown; error: unknown };
     oddsGate: Promise<void> | undefined;
+    game: { data: unknown; error: unknown };
+    gameGate: Promise<void> | undefined;
+    gameReads: number;
+    writes: number;
   } = {
     contest: { data: null, error: null },
     odds: { data: null, error: null },
     oddsGate: undefined,
+    game: { data: null, error: null },
+    gameGate: undefined,
+    gameReads: 0,
+    writes: 0,
+  };
+  const write = (): never => {
+    state.writes += 1;
+    throw new Error('the stream wrote to the database');
   };
   const client = {
     from(table: string) {
-      const b: Record<string, unknown> = {};
+      const b: Record<string, unknown> = { insert: write, update: write, upsert: write, delete: write };
       b['select'] = () => b;
       b['eq'] = () => b;
       b['maybeSingle'] = async () => {
         if (table === 'contests') return state.contest;
+        if (table === 'games') {
+          state.gameReads += 1;
+          const { game, gameGate } = state;
+          if (gameGate) await gameGate;
+          return game;
+        }
         if (state.oddsGate) await state.oddsGate;
         return state.odds;
       };
       return b;
     },
+    rpc: write,
   };
   return { state, getSupabase: () => client };
 });
@@ -81,16 +101,24 @@ function makeFakeHub(): FakeHub {
   return f;
 }
 
+const gameStarting = (iso: string): { data: unknown; error: unknown } => ({ data: { jsonodds_id: 'jo-1', match_time: iso }, error: null });
+
 let fake: FakeHub;
 beforeEach(() => {
+  setClock('2026-05-20T12:01:10.000Z');
   __resetConnections();
   fake = makeFakeHub();
   __setOddsHubForTest(fake.hub);
   sbMock.state.contest = { data: null, error: null };
   sbMock.state.odds = { data: null, error: null };
   sbMock.state.oddsGate = undefined;
+  sbMock.state.game = gameStarting('2026-05-20T17:00:00+00:00');
+  sbMock.state.gameGate = undefined;
+  sbMock.state.gameReads = 0;
+  sbMock.state.writes = 0;
 });
 afterEach(() => {
+  vi.useRealTimers();
   __setOddsHubForTest(undefined);
   __resetConnections();
   vi.restoreAllMocks();
@@ -217,6 +245,43 @@ function oddsRow(o: Record<string, unknown> = {}): Record<string, unknown> {
     changed_at: T1,
     ...BLEND_COLUMNS,
     ...o,
+  };
+}
+
+type Row = Record<string, unknown>;
+
+interface RealStream {
+  res: FakeRes;
+  /** One change of the table, as the channel gives it. */
+  update: (from: Row, to: Row) => void;
+  /** One status of the channel. */
+  status: (status: string) => void;
+}
+
+/** The stream of a client on the real hub, whose channel is a stand-in. */
+async function openOnRealHub(market: OddsMarket, baseline: Row | null): Promise<RealStream> {
+  let onEvent: (payload: unknown) => void = () => undefined;
+  let onStatus: (status: string) => void = () => undefined;
+  const channel = {
+    on: (_event: string, _filter: unknown, listener: typeof onEvent) => {
+      onEvent = listener;
+      return channel;
+    },
+    subscribe: (listener: typeof onStatus) => {
+      onStatus = listener;
+      return channel;
+    },
+  };
+  const client = { channel: () => channel, removeChannel: async () => 'ok' } as unknown as SupabaseClient;
+  __setOddsHubForTest(new RealOddsHub({ getClient: () => client, getNetwork: () => 'polygon' }));
+  sbMock.state.contest = { data: { jsonodds_id: 'jo-1' }, error: null };
+  sbMock.state.odds = { data: baseline, error: null };
+  const res = makeRes();
+  await getOddsStreamHandler(makeReq({ contestId: '1', market }), res as unknown as Response);
+  return {
+    res,
+    update: (from, to) => onEvent({ eventType: 'UPDATE', old: from, new: to }),
+    status: (status) => onStatus(status),
   };
 }
 
@@ -554,8 +619,8 @@ describe('GET /v1/stream/odds snapshot + live', () => {
 
 describe('GET /v1/stream/odds and changes with no new fetch', () => {
   const FETCHED = '2026-05-20T12:10:00.000Z';
-  const NEXT_FETCH = '2026-05-20T12:15:00.000Z';
-  const AN_EARLIER_FETCH = '2026-05-20T12:05:00.000Z';
+  const NEXT_FETCH = '2026-05-20T12:10:30.000Z';
+  const AN_EARLIER_FETCH = '2026-05-20T12:09:00.000Z';
   const NO_NUMBER = {
     line: null,
     away_odds_american: null,
@@ -568,7 +633,7 @@ describe('GET /v1/stream/odds and changes with no new fetch', () => {
     sources_counted: 0,
     no_number_reason: 'too few at one line',
   };
-  type Row = Record<string, unknown>;
+  beforeEach(() => setClock('2026-05-20T12:10:30.000Z'));
 
   /** A row whose number changed so many seconds after the fetch. */
   const changedAfter = (seconds: number, o: Row = {}): Row =>
@@ -593,29 +658,11 @@ describe('GET /v1/stream/odds and changes with no new fetch', () => {
     changedAfter(4, { away_odds_american: -115 }),
   ];
 
-  /** The stream of a client on the real hub: the table's events go in, and the frames after the first snapshot come out. */
-  async function open(baseline: Row | null): Promise<{ update: (from: Row, to: Row) => void; ready: () => void; sent: () => unknown[] }> {
-    let onEvent: (payload: unknown) => void = () => undefined;
-    let onStatus: (status: string) => void = () => undefined;
-    const channel = {
-      on: (_event: string, _filter: unknown, listener: typeof onEvent) => {
-        onEvent = listener;
-        return channel;
-      },
-      subscribe: (listener: typeof onStatus) => {
-        onStatus = listener;
-        return channel;
-      },
-    };
-    const client = { channel: () => channel, removeChannel: async () => 'ok' } as unknown as SupabaseClient;
-    __setOddsHubForTest(new RealOddsHub({ getClient: () => client, getNetwork: () => 'polygon' }));
-    sbMock.state.contest = { data: { jsonodds_id: 'jo-1' }, error: null };
-    sbMock.state.odds = { data: baseline, error: null };
-    const res = makeRes();
-    await getOddsStreamHandler(makeReq({ contestId: '1', market: 'spread' }), res as unknown as Response);
+  async function open(baseline: Row | null): Promise<{ update: RealStream['update']; ready: () => void; sent: () => unknown[] }> {
+    const { res, update, status } = await openOnRealHub('spread', baseline);
     return {
-      update: (from, to) => onEvent({ eventType: 'UPDATE', old: from, new: to }),
-      ready: () => onStatus('SUBSCRIBED'),
+      update,
+      ready: () => status('SUBSCRIBED'),
       sent: () =>
         frames(res).flatMap(({ event, data }) => {
           const odds = data?.['odds'] as { awayOddsAmerican: number | null; blend: { awayFairProbability: number | null; noNumberReason: string | null } } | null;
@@ -706,5 +753,422 @@ describe('GET /v1/stream/odds and changes with no new fetch', () => {
     release();
     await flush();
     expect(stream.sent()).toEqual(wanted);
+  });
+});
+
+const heldBack = (event: string, readAt: string): unknown => [event, readAt, null, null, HELD_BACK_TOTAL_BLEND];
+
+/** Goes on to a moment, and to every timer before it. */
+async function until(iso: string): Promise<void> {
+  await vi.advanceTimersByTimeAsync(Date.parse(iso) - Date.now());
+}
+
+/** Each event of the stream with the read's time, the line, the over's price and the blend. */
+function sent({ res }: RealStream): unknown[] {
+  return frames(res).flatMap(({ event, data }) => {
+    const odds = data?.['odds'] as Row | null | undefined;
+    if (event === undefined) return [];
+    return [odds ? [event, odds['pollCapturedAt'], odds['line'], odds['overOddsAmerican'], odds['blend']] : [event, data?.['reason'] ?? null]];
+  });
+}
+
+/** Lets each read of a game's start that begins now wait until the returned function is called. It answers with what is stored now. */
+function holdStartReads(): () => void {
+  let release: () => void = () => undefined;
+  sbMock.state.gameGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return release;
+}
+
+describe('GET /v1/stream/odds and the age of the newest read', () => {
+  const [FIRST_READ, OPENED, START] = ['2026-12-30T01:40:00.000Z', '2026-12-30T01:40:05.000Z', '2026-12-30T03:00:00.000Z'];
+  const CHANGED = '2026-12-30T01:12:00.000Z';
+  const LIMIT_MS = 186_000;
+  const MINUTE_MS = 60_000;
+  const HOUR_MS = 3_600_000;
+
+  const totalRead = (readAt: string, line = 223.5, over: Row = {}): Row =>
+    oddsRow({ network: 'polygon', market: 'total', line, poll_captured_at: readAt, changed_at: CHANGED, ...over });
+  const after = (iso: string, ms: number): string => new Date(Date.parse(iso) + ms).toISOString();
+  const number = (event: string, readAt: string, line = 223.5): unknown => [event, readAt, line, -110, TOTAL_BLEND];
+
+  async function openAt(iso: string, baseline: Row, startsAt = START): Promise<RealStream> {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date(iso) });
+    sbMock.state.game = gameStarting(startsAt);
+    const stream = await openOnRealHub('total', baseline);
+    stream.status('SUBSCRIBED');
+    await flush();
+    return stream;
+  }
+
+  it('sends nothing more at the start of a game whose number is held back, and gives the stored number to the next client', async () => {
+    const stream = await openAt(OPENED, totalRead(FIRST_READ));
+    await until(START);
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ), heldBack('change', FIRST_READ)]);
+    expect(sent(await openAt(START, totalRead(FIRST_READ)))).toEqual([number('snapshot', FIRST_READ)]);
+  });
+
+  it('sends a change without the number once the last read is more than 186 seconds old, and a change with the number of the next read', async () => {
+    const [LIMIT, NEXT_READ] = [after(FIRST_READ, LIMIT_MS), '2026-12-30T02:05:02.000Z'];
+    const first = totalRead(FIRST_READ);
+    const stream = await openAt(OPENED, first);
+    await until(LIMIT);
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ)]);
+    await until(after(LIMIT, 1));
+    const gone = [number('snapshot', FIRST_READ), heldBack('change', FIRST_READ)];
+    expect(sent(stream)).toEqual(gone);
+    await until(NEXT_READ);
+    expect(sent(stream)).toEqual(gone);
+    stream.update(first, totalRead(NEXT_READ, 220, { changed_at: NEXT_READ }));
+    expect(sent(stream)).toEqual([...gone, number('change', NEXT_READ, 220)]);
+    expect(sbMock.state.gameReads).toBe(1);
+  });
+
+  it('sends the same number as a change when the next read brings it back, and as a refresh with each read after that', async () => {
+    const first = totalRead(FIRST_READ);
+    const stream = await openAt(OPENED, first);
+    const [back, again] = [after(FIRST_READ, HOUR_MS / 2), after(FIRST_READ, HOUR_MS / 2 + MINUTE_MS)];
+    await until(back);
+    stream.update(first, totalRead(back));
+    await until(again);
+    stream.update(totalRead(back), totalRead(again));
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ), heldBack('change', FIRST_READ), number('change', back), number('refresh', again)]);
+  });
+
+  it('moves the limit with each read, and holds the number back 186 seconds after the last one', async () => {
+    let row = totalRead(FIRST_READ);
+    const stream = await openAt(OPENED, row);
+    const reads = Array.from({ length: 30 }, (_, i) => after(FIRST_READ, (i + 1) * MINUTE_MS));
+    for (const readAt of reads) {
+      await until(readAt);
+      const next = totalRead(readAt);
+      stream.update(row, next);
+      row = next;
+    }
+    const fresh = [number('snapshot', FIRST_READ), ...reads.map((readAt) => number('refresh', readAt))];
+    const last = reads.at(-1) ?? '';
+    expect(vi.getTimerCount()).toBe(1);
+    await until(after(last, LIMIT_MS));
+    expect(sent(stream)).toEqual(fresh);
+    await until(after(last, LIMIT_MS + 1));
+    expect(sent(stream)).toEqual([...fresh, heldBack('change', last)]);
+  });
+
+  it('opens with no number where the last read is too old already, and with the stored one where the game has started', async () => {
+    const late = after(FIRST_READ, LIMIT_MS + 1);
+    const toCome = await openAt(late, totalRead(FIRST_READ));
+    const started = await openAt(late, totalRead(FIRST_READ), late);
+    await until(after(late, HOUR_MS));
+    expect(sent(toCome)).toEqual([heldBack('snapshot', FIRST_READ)]);
+    expect(sent(started)).toEqual([number('snapshot', FIRST_READ)]);
+  });
+
+  const LAST_READ = after(START, -MINUTE_MS);
+  const [LIMIT, GONE] = [after(LAST_READ, LIMIT_MS), after(LAST_READ, LIMIT_MS + 1)];
+  const MOVED_START = after(START, 2 * HOUR_MS);
+  const [START_READ, READ_AGAIN_MS] = [after(GONE, -10_000), LIMIT_MS + 1 - 10_000];
+  const [STANDS, STANDS_NO_MORE] = [after(START_READ, LIMIT_MS), after(START_READ, LIMIT_MS + 1)];
+  const FAILED = { data: null, error: { message: 'a made-up database failure' } };
+  const failStartReads = (): void => {
+    sbMock.state.game = FAILED;
+  };
+  const openBeforeTheStart = (): Promise<RealStream> => openAt(after(LAST_READ, 1_000), totalRead(LAST_READ));
+  const [SHOWN, WITHDRAWN] = [number('snapshot', LAST_READ), heldBack('change', LAST_READ)];
+
+  it('keeps the number of a game that has started by the limit, and sends nothing for it', async () => {
+    const stream = await openBeforeTheStart();
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN]);
+  });
+
+  it('reads the start again ten seconds before the limit, and then ten seconds before each such read stands no more', async () => {
+    await openBeforeTheStart();
+    const reads: number[] = [];
+    for (const ms of [0, READ_AGAIN_MS, 2 * READ_AGAIN_MS]) {
+      for (const early of [-1, 0]) {
+        await until(after(START_READ, ms + early));
+        reads.push(sbMock.state.gameReads);
+      }
+    }
+    expect(reads).toEqual([1, 2, 2, 3, 3, 4]);
+  });
+
+  it('holds the number back at the limit where the start was moved to later', async () => {
+    const stream = await openBeforeTheStart();
+    sbMock.state.game = gameStarting(MOVED_START);
+    await until(LIMIT);
+    expect(sent(stream)).toEqual([SHOWN]);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    expect(sbMock.state.gameReads).toBe(2);
+  });
+
+  it.each([
+    ['fails', failStartReads],
+    ['has not answered', holdStartReads],
+  ] satisfies Array<[string, () => unknown]>)('holds the number back at the limit where the read of the start %s, with no update of the odds', async (_name, disturb) => {
+    const stream = await openBeforeTheStart();
+    disturb();
+    await until(LIMIT);
+    expect(sent(stream)).toEqual([SHOWN]);
+    await until(GONE);
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+  });
+
+  it.each([
+    ['has started', START, [SHOWN, WITHDRAWN, number('change', LAST_READ)]],
+    ['was moved to later', MOVED_START, [SHOWN, WITHDRAWN]],
+  ])('asks for the start until it is read, and shows the number again only where the game %s', async (_name, start, wanted) => {
+    const stream = await openBeforeTheStart();
+    failStartReads();
+    await until(after(LIMIT, 30_000));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    sbMock.state.game = gameStarting(start);
+    await until(after(LIMIT, 32_000));
+    expect(sent(stream)).toEqual(wanted);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual(wanted);
+  });
+
+  it('keeps the number where the read of the start fails once, and answers two seconds later', async () => {
+    const stream = await openBeforeTheStart();
+    failStartReads();
+    await until(after(LIMIT, -9_000));
+    sbMock.state.game = gameStarting(START);
+    await until(after(LIMIT, -7_000));
+    expect(sbMock.state.gameReads).toBe(3);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN]);
+  });
+
+  it('asks again where two reads of the start never answer, and takes the first answer', async () => {
+    const stream = await openBeforeTheStart();
+    holdStartReads();
+    await until(after(LIMIT, 5_000));
+    expect(sbMock.state.gameReads).toBe(3);
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    sbMock.state.gameGate = undefined;
+    await until(after(LIMIT, 11_000));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN, number('change', LAST_READ)]);
+  });
+
+  it('holds a number back again within 186 seconds where the start is moved to later after the limit', async () => {
+    const stream = await openBeforeTheStart();
+    await until(after(LIMIT, 1_000));
+    sbMock.state.game = gameStarting(MOVED_START);
+    await until(after(LIMIT, LIMIT_MS + 1));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+  });
+
+  it.each([
+    ['has started', START, [SHOWN]],
+    ['was moved to later', MOVED_START, [SHOWN, WITHDRAWN]],
+  ])('asks every two seconds where a later read of the start fails, and goes by the answer in time that the game %s', async (_name, start, wanted) => {
+    const stream = await openBeforeTheStart();
+    await until(after(LIMIT, 1_000));
+    failStartReads();
+    await until(after(STANDS, -5_000));
+    expect(sent(stream)).toEqual([SHOWN]);
+    sbMock.state.game = gameStarting(start);
+    await until(after(STANDS, -3_000));
+    expect(sent(stream)).toEqual(wanted);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual(wanted);
+  });
+
+  it.each([
+    ['fail', failStartReads],
+    ['do not answer', holdStartReads],
+  ] satisfies Array<[string, () => unknown]>)('takes the number away 186 seconds after the last read of the start that answered, where the later ones %s, until one answers', async (_name, disturb) => {
+    const stream = await openBeforeTheStart();
+    await until(after(LIMIT, 1_000));
+    disturb();
+    await until(STANDS);
+    expect(sent(stream)).toEqual([SHOWN]);
+    await until(STANDS_NO_MORE);
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    await until(after(STANDS_NO_MORE, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    sbMock.state.gameGate = undefined;
+    sbMock.state.game = gameStarting(START);
+    await until(after(STANDS_NO_MORE, HOUR_MS + 10_000));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN, number('change', LAST_READ)]);
+  });
+
+  it('brings the number back with a late answer that the game has started, and goes by it for 186 seconds from when it was asked', async () => {
+    const [stream, asked] = [await openBeforeTheStart(), after(START_READ, READ_AGAIN_MS)];
+    await until(after(LIMIT, 1_000));
+    const release = holdStartReads();
+    await until(asked);
+    sbMock.state.gameGate = undefined;
+    failStartReads();
+    await until(after(asked, MINUTE_MS));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN]);
+    release();
+    await until(after(asked, LIMIT_MS));
+    const back = [SHOWN, WITHDRAWN, number('change', LAST_READ)];
+    expect(sent(stream)).toEqual(back);
+    await until(after(asked, LIMIT_MS + 1));
+    expect(sent(stream)).toEqual([...back, WITHDRAWN]);
+  });
+
+  it('sends a change that arrives past its limit with its number only while a read of the start stands', async () => {
+    const stream = await openBeforeTheStart();
+    const [moved, movedAgain] = [224.5, 225.5].map((line, i) => totalRead(LAST_READ, line, { changed_at: after(LAST_READ, i + 1) }));
+    await until(after(LIMIT, MINUTE_MS));
+    failStartReads();
+    stream.update(totalRead(LAST_READ), moved ?? {});
+    const shown = [SHOWN, number('change', LAST_READ, 224.5)];
+    await until(STANDS);
+    expect(sent(stream)).toEqual(shown);
+    await until(STANDS_NO_MORE);
+    expect(sent(stream)).toEqual([...shown, WITHDRAWN]);
+    stream.update(moved ?? {}, movedAgain ?? {});
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([...shown, WITHDRAWN, WITHDRAWN]);
+  });
+
+  it('holds a read that arrives after its own limit back for as long as no read of the start answers', async () => {
+    const [stream, late] = [await openBeforeTheStart(), after(LAST_READ, 30_000)];
+    await until(after(LIMIT, MINUTE_MS));
+    failStartReads();
+    stream.update(totalRead(LAST_READ), totalRead(late));
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN, heldBack('change', late)]);
+  });
+
+  it('keeps the number of a game that has started where the timer of the start read ends a millisecond early', async () => {
+    const stream = await openBeforeTheStart();
+    await until(after(LIMIT, -20_000));
+    vi.setSystemTime(Date.now() - 1);
+    await until(after(LIMIT, -9_000));
+    expect(sbMock.state.gameReads).toBe(3);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN]);
+  });
+
+  it('does not go by an answer that a later read has overtaken', async () => {
+    const stream = await openBeforeTheStart();
+    const release = holdStartReads();
+    await until(GONE);
+    sbMock.state.gameGate = undefined;
+    sbMock.state.game = gameStarting(MOVED_START);
+    stream.status('CHANNEL_ERROR');
+    stream.status('SUBSCRIBED');
+    await flush();
+    const wanted = [SHOWN, WITHDRAWN, ['degraded', 'channel_error'], heldBack('snapshot', LAST_READ)];
+    expect(sent(stream)).toEqual(wanted);
+    release();
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual(wanted);
+  });
+
+  it('sends a number that is read after the limit as a change, and holds it back 186 seconds after its own read', async () => {
+    const [stream, next] = [await openBeforeTheStart(), after(LIMIT, 1_000)];
+    const release = holdStartReads();
+    sbMock.state.game = gameStarting(MOVED_START);
+    await until(next);
+    stream.update(totalRead(LAST_READ), totalRead(next));
+    release();
+    const fresh = [SHOWN, WITHDRAWN, number('change', next)];
+    await until(after(next, LIMIT_MS));
+    expect(sent(stream)).toEqual(fresh);
+    await until(after(next, LIMIT_MS + 1));
+    expect(sent(stream)).toEqual([...fresh, heldBack('change', next)]);
+  });
+
+  it('holds a read that arrives after its own limit back until the start is read once more', async () => {
+    const [stream, late] = [await openBeforeTheStart(), after(LAST_READ, 30_000)];
+    await until(after(LIMIT, MINUTE_MS));
+    stream.update(totalRead(LAST_READ), totalRead(late));
+    expect(sent(stream)).toEqual([SHOWN, heldBack('change', late)]);
+    await until(after(LIMIT, MINUTE_MS + 1));
+    expect(sent(stream)).toEqual([SHOWN, heldBack('change', late), number('change', late)]);
+  });
+
+  it('writes nothing to the database, with a number that goes and one that comes back', async () => {
+    const stream = await openBeforeTheStart();
+    failStartReads();
+    await until(GONE);
+    sbMock.state.game = gameStarting(START);
+    await until(after(START, HOUR_MS));
+    expect(sent(stream)).toEqual([SHOWN, WITHDRAWN, number('change', LAST_READ)]);
+    expect(sbMock.state.writes).toBe(0);
+  });
+
+  it('holds the number back while the source is down, and opens again with what the table then has', async () => {
+    const stream = await openAt(OPENED, totalRead(FIRST_READ));
+    stream.status('CHANNEL_ERROR');
+    const recovered = after(FIRST_READ, HOUR_MS / 2);
+    await until(recovered);
+    const down = [number('snapshot', FIRST_READ), ['degraded', 'channel_error'], heldBack('change', FIRST_READ)];
+    expect(sent(stream)).toEqual(down);
+    sbMock.state.odds = { data: totalRead(recovered), error: null };
+    stream.status('SUBSCRIBED');
+    await flush();
+    expect(sent(stream)).toEqual([...down, number('snapshot', recovered)]);
+  });
+
+  it('goes by the clock where that is set back before the limit', async () => {
+    const stream = await openAt(OPENED, totalRead(FIRST_READ));
+    vi.setSystemTime(Date.now() - MINUTE_MS);
+    await until(after(FIRST_READ, LIMIT_MS));
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ)]);
+    await until(after(FIRST_READ, LIMIT_MS + 1));
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ), heldBack('change', FIRST_READ)]);
+  });
+
+  it('sends a read that is too old when it arrives without its number', async () => {
+    const [arrives, read] = [after(FIRST_READ, 300_000), after(FIRST_READ, MINUTE_MS)];
+    const first = totalRead(FIRST_READ);
+    const stream = await openAt(OPENED, first);
+    await until(arrives);
+    stream.update(first, totalRead(read));
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ), heldBack('change', FIRST_READ), heldBack('refresh', read)]);
+  });
+
+  it('sends nothing at the limit for a market that is stored without a number', async () => {
+    const stored = { ...totalRead(FIRST_READ), ...ONE_FEED_COLUMNS, source: 'ospex_blend', line: null, away_odds_american: null, home_odds_american: null, no_number_reason: 'no sources for this sport' };
+    const stream = await openAt(OPENED, stored);
+    await until(after(FIRST_READ, HOUR_MS));
+    expect(sent(stream)).toEqual([['snapshot', FIRST_READ, null, null, { ...HELD_BACK_TOTAL_BLEND, noNumberReason: 'no sources for this sport' }]]);
+  });
+
+  it('gives no first number where the start cannot be read, and tries again', async () => {
+    sbMock.state.gameGate = undefined;
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date(OPENED) });
+    failStartReads();
+    const stream = await openOnRealHub('total', totalRead(FIRST_READ));
+    stream.status('SUBSCRIBED');
+    await flush();
+    expect(sent(stream)).toEqual([['degraded', 'snapshot_failed']]);
+    sbMock.state.game = gameStarting(START);
+    await until(after(OPENED, 2_000));
+    expect(sent(stream)).toEqual([['degraded', 'snapshot_failed'], number('snapshot', FIRST_READ)]);
+  });
+
+  it('leaves no timer behind when the client leaves', async () => {
+    const stream = await openAt(OPENED, totalRead(FIRST_READ));
+    expect(vi.getTimerCount()).toBe(1);
+    stream.res.emitClose();
+    expect(vi.getTimerCount()).toBe(0);
+    await until(after(FIRST_READ, HOUR_MS));
+    expect(sent(stream)).toEqual([number('snapshot', FIRST_READ)]);
+  });
+
+  it('leaves no timer behind when the client leaves while the start is read again', async () => {
+    const stream = await openBeforeTheStart();
+    const release = holdStartReads();
+    await until(after(LIMIT, -5_000));
+    stream.res.emitClose();
+    release();
+    await flush();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(sent(stream)).toEqual([SHOWN]);
   });
 });
