@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { OddsHub } from '../src/v1/stream/oddsHub.js';
 import type { MarketOdds, OddsMarket } from '../src/v1/utils/odds.js';
+import { BLEND_COLUMNS, ONE_FEED_COLUMNS, TEAM_BLEND } from './helpers/blendRow.js';
 
 const T1 = '2026-05-20T12:00:00.000Z';
 const T2 = '2026-05-20T12:00:30.000Z';
@@ -103,6 +104,7 @@ function oddsRow(o: Record<string, unknown> = {}): Record<string, unknown> {
     upstream_last_updated: T1,
     poll_captured_at: T1,
     changed_at: T1,
+    ...BLEND_COLUMNS,
     ...o,
   };
 }
@@ -154,6 +156,24 @@ describe('OddsHub and a number made from several bookmakers', () => {
       { homeLine: -3.5, awayOddsAmerican: -110, blend: { awayFairProbability: 0.4999, homeFairProbability: 0.5001, noNumberReason: null } },
       { homeLine: null, awayOddsAmerican: null, blend: { awayFairProbability: null, sourcesAtLine: 2, noNumberReason: 'too few at one line' } },
     ]);
+  });
+});
+
+describe("OddsHub and one feed's price", () => {
+  it('sends nothing of it, and sends the number that takes its place as a change', () => {
+    const { client, channels } = makeRealtime();
+    const hub = makeHub(client);
+    const c = collector('jo-1', 'spread');
+    hub.subscribe(c.jsonoddsId, c.market, c.cb);
+    const oneFeed = oddsRow(ONE_FEED_COLUMNS);
+    const moved = { ...oneFeed, away_odds_american: -120, changed_at: T2, poll_captured_at: T2 };
+    channels[0]?.emit(evt(oneFeed));
+    channels[0]?.emit(evt(moved, oneFeed));
+    channels[0]?.emit(evt({ ...moved, poll_captured_at: '2026-05-20T12:01:00.000Z' }, moved));
+    expect([c.changes, c.refreshes]).toEqual([[], []]);
+    channels[0]?.emit(evt(oddsRow({ poll_captured_at: T2, changed_at: T2 }), oneFeed));
+    expect(c.changes).toMatchObject([{ homeLine: -3.5, awayOddsAmerican: -110, blend: TEAM_BLEND }]);
+    expect(c.refreshes).toEqual([]);
   });
 });
 

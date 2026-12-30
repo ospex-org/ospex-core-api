@@ -7,7 +7,7 @@
  * shapes come from one mapper (`rowToMarketOdds`, `utils/odds.ts`), so this
  * route, the contest route and the odds stream cannot drift apart.
  *
- * A market is `null` when the writer holds no row for it on this network.
+ * A market is `null` when the writer holds no blend for it on this network.
  * Inside a market, each price and line is the stored value, or `null` when the
  * stored value is null; it is never replaced with zero.
  *

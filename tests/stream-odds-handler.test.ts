@@ -13,6 +13,7 @@ import type { Request, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OddsHub, OddsSubscriber, OddsSubscriberCallbacks } from '../src/v1/stream/oddsHub.js';
 import type { MarketOdds, OddsMarket } from '../src/v1/utils/odds.js';
+import { BLEND_COLUMNS, ONE_FEED_COLUMNS, TEAM_BLEND } from './helpers/blendRow.js';
 
 const T1 = '2026-05-20T12:00:00.000Z';
 const T2 = '2026-05-20T12:00:30.000Z';
@@ -200,7 +201,7 @@ function spreadOdds(o: Partial<MarketOdds> = {}): MarketOdds {
     upstreamLastUpdated: T1,
     pollCapturedAt: T1,
     changedAt: T1,
-    blend: null,
+    blend: TEAM_BLEND,
     ...o,
   } as MarketOdds;
 }
@@ -214,6 +215,7 @@ function oddsRow(o: Record<string, unknown> = {}): Record<string, unknown> {
     upstream_last_updated: T1,
     poll_captured_at: T2, // baseline watermark
     changed_at: T1,
+    ...BLEND_COLUMNS,
     ...o,
   };
 }
@@ -332,6 +334,16 @@ describe('GET /v1/stream/odds snapshot + live', () => {
     const changes = frames(res).filter((f) => f.event === 'change');
     expect(changes).toHaveLength(1); // coalesced
     expect(changes[0]?.data?.odds).toMatchObject({ awayOddsAmerican: -120 }); // the newest
+  });
+
+  it("opens with no odds where the market holds one feed's price", async () => {
+    sbMock.state.contest = { data: { jsonodds_id: 'jo-1' }, error: null };
+    sbMock.state.odds = { data: oddsRow(ONE_FEED_COLUMNS), error: null };
+    const res = makeRes();
+    await getOddsStreamHandler(makeReq({ contestId: '1', market: 'spread' }), res as unknown as Response);
+    fake.captured?.cb.onActive();
+    await flush();
+    expect(frames(res).find((f) => f.event === 'snapshot')?.data).toMatchObject({ odds: null });
   });
 
   it('passes through a degraded signal and re-snapshots on recovery (onActive)', async () => {

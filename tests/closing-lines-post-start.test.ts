@@ -27,6 +27,9 @@ const NETWORK = 'polygon';
 const LOCK = '2026-07-28T23:10:00+00:00';
 
 interface RawClosingRow {
+  network: string;
+  source: string;
+  confidence: string;
   jsonodds_id: string;
   market: string;
   line: number | null;
@@ -40,6 +43,9 @@ interface RawClosingRow {
 
 function closingRow(over: Partial<RawClosingRow> = {}): RawClosingRow {
   return {
+    network: NETWORK,
+    source: 'ospex_blend',
+    confidence: 'fresh',
     jsonodds_id: 'game-1',
     market: 'moneyline',
     line: null,
@@ -71,7 +77,8 @@ function spec(over: Partial<Speculation> = {}): Speculation {
 /**
  * Minimal PostgREST double. Records the select string per table and REPLAYS THE
  * PROJECTION, so a column the caller stopped requesting is genuinely absent from
- * the row it receives — the same way the real server behaves.
+ * the row it receives — the same way the real server behaves. A closing row is
+ * given only where each `eq` of the read holds for it.
  */
 function makeSupabase(closingRows: RawClosingRow[]): {
   sb: SupabaseClient;
@@ -93,13 +100,19 @@ function makeSupabase(closingRows: RawClosingRow[]): {
   const sb = {
     from(table: string) {
       let select = '';
+      const equals: Array<[column: string, value: unknown]> = [];
+      const isAskedFor = (row: RawClosingRow): boolean =>
+        equals.every(([column, value]) => (row as unknown as Record<string, unknown>)[column] === value);
       const builder: Record<string, unknown> = {
         select(s: string) {
           select = s;
           selects[table] = s;
           return builder;
         },
-        eq: () => builder,
+        eq(column: string, value: unknown) {
+          equals.push([column, value]);
+          return builder;
+        },
         in: () => builder,
         order: () => builder,
         range: (from: number) => {
@@ -110,7 +123,7 @@ function makeSupabase(closingRows: RawClosingRow[]): {
             });
           }
           // Single page: anything past the first range is empty.
-          const data = from === 0 ? project(closingRows, select) : [];
+          const data = from === 0 ? project(closingRows.filter(isAskedFor), select) : [];
           return Promise.resolve({ data, error: null });
         },
         then(resolve: (v: { data: unknown; error: null }) => unknown) {
@@ -253,6 +266,14 @@ describe('attachClosingLines — the post-start-poll gate', () => {
     await attachClosingLines(sb, NETWORK, [ml, total]);
     expect(ml.closing).toBeDefined();
     expect(total.closing).toBeUndefined();
+  });
+});
+
+describe('attachClosingLines — whose number a close is', () => {
+  it("serves a close made from several bookmakers' prices, and never one feed's, fresh or not", async () => {
+    expect(await servedClosing([closingRow()])).toEqual({ awayDecimal: 2, homeDecimal: 2, line: null, estimated: false });
+    expect(await servedClosing([closingRow({ source: 'one-feed' })])).toBeUndefined();
+    expect(await servedClosing([closingRow({ confidence: 'stale' })])).toBeUndefined();
   });
 });
 

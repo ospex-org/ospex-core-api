@@ -42,7 +42,15 @@
                 "market": "moneyline",
                 "awayOddsAmerican": -122,
                 "homeOddsAmerican": 102,
-                "blend": null
+                "blend": {
+                  "awayFairProbability": 0.4,
+                  "homeFairProbability": 0.6,
+                  "awayMarketProbability": 0.42,
+                  "homeMarketProbability": 0.62,
+                  "sourcesAtLine": 5,
+                  "sourcesCounted": 3,
+                  "noNumberReason": null
+                }
               },
               "spread": {
                 "upstreamLastUpdated": "2026-12-04T12:10:52+00:00",
@@ -53,7 +61,15 @@
                 "homeLine": 1.5,
                 "awayOddsAmerican": -110,
                 "homeOddsAmerican": -110,
-                "blend": null
+                "blend": {
+                  "awayFairProbability": 0.4,
+                  "homeFairProbability": 0.6,
+                  "awayMarketProbability": 0.42,
+                  "homeMarketProbability": 0.62,
+                  "sourcesAtLine": 5,
+                  "sourcesCounted": 3,
+                  "noNumberReason": null
+                }
               },
               "total": {
                 "upstreamLastUpdated": "2026-12-04T12:10:52+00:00",
@@ -63,7 +79,15 @@
                 "line": 227,
                 "overOddsAmerican": -110,
                 "underOddsAmerican": -110,
-                "blend": null
+                "blend": {
+                  "overFairProbability": 0.4,
+                  "underFairProbability": 0.6,
+                  "overMarketProbability": 0.42,
+                  "underMarketProbability": 0.62,
+                  "sourcesAtLine": 5,
+                  "sourcesCounted": 3,
+                  "noNumberReason": null
+                }
               }
             }
           },

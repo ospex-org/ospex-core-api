@@ -11,6 +11,7 @@ import {
   type FakeReply,
 } from './helpers/fakePostgrest.js';
 import { tableOf } from './helpers/mcpBook.js';
+import { BLEND_COLUMNS, ONE_FEED_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
 
 type Row = Record<string, unknown>;
 type Tables = Record<string, readonly Row[]>;
@@ -82,16 +83,6 @@ const ODDS_READ_COLUMNS = [
   'sources_counted',
   'upstream_last_updated',
 ];
-const NOT_A_BLEND: Row = {
-  source: 'one-feed',
-  away_p_novig: null,
-  home_p_novig: null,
-  away_p_market: null,
-  home_p_market: null,
-  sources_at_line: null,
-  sources_counted: null,
-  no_number_reason: null,
-};
 const FILTERED_READ_PARAMS = ['jsonodds_id', 'network', 'select'];
 
 const MADE_UP_FAILURE: FakeReply = {
@@ -183,7 +174,7 @@ function gameRow(network: string, key: string, over: Row = {}): Row {
   };
 }
 
-function oddsRow(network: string, key: string, market: string, prices: Prices, stamps: Stamps, blend: Row = NOT_A_BLEND): Row {
+function oddsRow(network: string, key: string, market: string, prices: Prices, stamps: Stamps, blend: Row = BLEND_COLUMNS): Row {
   return {
     network,
     jsonodds_id: key,
@@ -236,7 +227,7 @@ const ODDS_A = {
       upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
       pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
       changedAt: '2026-12-09T22:58:30.118204+00:00',
-      blend: null,
+      blend: TEAM_BLEND,
       market: 'moneyline',
       awayOddsAmerican: 130,
       homeOddsAmerican: -150,
@@ -245,7 +236,7 @@ const ODDS_A = {
       upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
       pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
       changedAt: '2026-12-09T21:12:00.604310+00:00',
-      blend: null,
+      blend: TEAM_BLEND,
       market: 'spread',
       awayLine: 3.5,
       homeLine: -3.5,
@@ -256,7 +247,7 @@ const ODDS_A = {
       upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
       pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
       changedAt: '2026-12-09T23:05:30.990001+00:00',
-      blend: null,
+      blend: TOTAL_BLEND,
       market: 'total',
       line: 224.5,
       overOddsAmerican: -115,
@@ -272,7 +263,7 @@ const ODDS_B = {
       upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
       pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
       changedAt: '2026-12-09T20:00:00.000002+00:00',
-      blend: null,
+      blend: TEAM_BLEND,
       market: 'moneyline',
       awayOddsAmerican: 130,
       homeOddsAmerican: -150,
@@ -281,7 +272,7 @@ const ODDS_B = {
       upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
       pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
       changedAt: '2026-12-09T20:00:00.000002+00:00',
-      blend: null,
+      blend: TEAM_BLEND,
       market: 'spread',
       awayLine: 3.5,
       homeLine: -3.5,
@@ -292,7 +283,7 @@ const ODDS_B = {
       upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
       pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
       changedAt: '2026-12-09T20:00:00.000002+00:00',
-      blend: null,
+      blend: TOTAL_BLEND,
       market: 'total',
       line: 224.5,
       overOddsAmerican: -115,
@@ -305,7 +296,7 @@ const HELD_MONEYLINE = {
   upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
   pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
   changedAt: '2026-12-09T20:00:00.000002+00:00',
-  blend: null,
+  blend: TEAM_BLEND,
   market: 'moneyline',
   awayOddsAmerican: 110,
   homeOddsAmerican: -130,
@@ -429,7 +420,7 @@ function expectedTotal(line: number | null): Row {
         upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
         pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
         changedAt: '2026-12-09T23:05:30.990001+00:00',
-        blend: null,
+        blend: TOTAL_BLEND,
         market: 'total',
         line,
         overOddsAmerican: -105,
@@ -759,7 +750,7 @@ describe('GET /v1/games/:gameId/odds — each number on its own side', () => {
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T21:12:00.604310+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'spread',
           awayLine: -3.5,
           homeLine: 3.5,
@@ -783,7 +774,7 @@ describe('GET /v1/games/:gameId/odds — each number on its own side', () => {
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T21:12:00.604310+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'spread',
           awayLine: 0,
           homeLine: 0,
@@ -797,7 +788,7 @@ describe('GET /v1/games/:gameId/odds — each number on its own side', () => {
 });
 
 describe('GET /v1/games/:gameId/odds — a number made from several bookmakers', () => {
-  const blend = (over: Row): Row => ({ ...NOT_A_BLEND, source: 'ospex_blend', ...over });
+  const blend = (over: Row): Row => ({ ...ONE_FEED_COLUMNS, source: 'ospex_blend', ...over });
   const facts = { sources_at_line: 5, sources_counted: 3 };
 
   it('serves both chances to the last stored place, each on its own side, and the two counts', async () => {
@@ -862,6 +853,25 @@ describe('GET /v1/games/:gameId/odds — a number made from several bookmakers',
   });
 });
 
+describe("GET /v1/games/:gameId/odds — one feed's price", () => {
+  it('is not served: its market is null, beside a market with a number made from several bookmakers', async () => {
+    const running = await startApp({
+      games: [gameRow('polygon', KEY_A)],
+      current_odds: [
+        oddsRow('polygon', KEY_A, 'moneyline', { line: null, away: 130, home: -150 }, A_MONEYLINE, ONE_FEED_COLUMNS),
+        oddsRow('polygon', KEY_A, 'spread', { line: -3.5, away: -110, home: -110 }, A_SPREAD),
+        oddsRow('polygon', KEY_A, 'total', { line: 224.5, away: -115, home: -105 }, A_TOTAL, ONE_FEED_COLUMNS),
+      ],
+    });
+    const answer = await read(running, oddsPath(KEY_A));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      gameId: KEY_A,
+      odds: { moneyline: null, spread: ODDS_A.odds.spread, total: null },
+    });
+  });
+});
+
 describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () => {
   it("serves a part-filled game's stored nulls as null, and a market with no row as null", async () => {
     const running = await startApp({
@@ -880,7 +890,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T22:58:30.118204+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'moneyline',
           awayOddsAmerican: 130,
           homeOddsAmerican: -150,
@@ -889,7 +899,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T21:12:00.604310+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'spread',
           awayLine: null,
           homeLine: null,
@@ -923,7 +933,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T21:12:00.604310+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'spread',
           awayLine: null,
           homeLine: null,
@@ -948,7 +958,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T22:58:30.118204+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'moneyline',
           awayOddsAmerican: null,
           homeOddsAmerican: null,
@@ -966,7 +976,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
           pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
           changedAt: '2026-12-09T20:00:00.000002+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'moneyline',
           awayOddsAmerican: 130,
           homeOddsAmerican: -150,
@@ -992,7 +1002,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T22:58:30.118204+00:00',
-          blend: null,
+          blend: TOTAL_BLEND,
           market: 'total',
           line: 224.5,
           overOddsAmerican: null,
@@ -1011,7 +1021,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:40:00+00:00',
           pollCapturedAt: '2026-12-09T23:40:30.000001+00:00',
           changedAt: '2026-12-09T20:00:00.000002+00:00',
-          blend: null,
+          blend: TOTAL_BLEND,
           market: 'total',
           line: 224.5,
           overOddsAmerican: -115,
@@ -1039,7 +1049,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T22:58:30.118204+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'moneyline',
           awayOddsAmerican: 130,
           homeOddsAmerican: null,
@@ -1048,7 +1058,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T21:12:00.604310+00:00',
-          blend: null,
+          blend: TEAM_BLEND,
           market: 'spread',
           awayLine: 3.5,
           homeLine: -3.5,
@@ -1059,7 +1069,7 @@ describe('GET /v1/games/:gameId/odds — missing numbers and failed reads', () =
           upstreamLastUpdated: '2026-12-09T23:41:12+00:00',
           pollCapturedAt: '2026-12-09T23:41:30.412873+00:00',
           changedAt: '2026-12-09T23:05:30.990001+00:00',
-          blend: null,
+          blend: TOTAL_BLEND,
           market: 'total',
           line: 224.5,
           overOddsAmerican: -115,
