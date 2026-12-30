@@ -47,7 +47,7 @@ import {
   type MarketOdds,
   type OddsMarket,
 } from '../utils/odds.js';
-import { hasStarted, MAX_READ_AGE_SECONDS, msUntilTooOld, READ_TOO_OLD, servedAt, tooOldFrom } from '../utils/readAge.js';
+import { hasStarted, msUntilTooOld, READ_TOO_OLD, servedAt, tooOldFrom } from '../utils/readAge.js';
 import { registerStream, release } from './connections.js';
 import { HEARTBEAT_MS, acquireStreamSlot, makeShedIfSlow } from './common.js';
 import { getOddsHub, type OddsSubscriber } from './oddsHub.js';
@@ -56,14 +56,11 @@ import { initSse, writeComment, writeEvent } from './sse.js';
 /** How long after a failed read of the baseline snapshot, or of a game's start, it is tried again. */
 const READ_RETRY_MS = 2_000;
 
-/** How long before a number's limit its game's start is read again, so that the answer is there at the limit. */
+/** How long before a number's limit, or the end of what it stands on after that, its game's start is read again, so that the answer is there in time. */
 const START_READ_LEAD_MS = 10_000;
 
 /** How long a read of a game's start may go unanswered until another one is begun. */
 const START_READ_PATIENCE_MS = 10_000;
-
-/** How often the start is read again while a number stands past its limit, since a start can still be moved to later. */
-const START_READ_AGAIN_MS = MAX_READ_AGE_SECONDS * 1_000;
 
 type LiveKind = 'change' | 'refresh';
 
@@ -99,6 +96,9 @@ function newerOf(newest: RowTimes, row: RowTimes): RowTimes {
  * Where the game's start will have passed by the limit, the start is read again shortly before. The number stays only where
  * such a read has answered by the limit, and says that the game has started. A read that fails or has not answered counts as
  * not started: it is tried again until it answers, and the number of a game that has started then comes back as a `change`.
+ *
+ * Past the limit a read of the start is good for as long as a read of a number is, from when it was asked, since a start can
+ * still be moved to later. The next one is begun before that ends. Where none has answered by then, the number is withdrawn.
  */
 export async function getOddsStreamHandler(req: Request, res: Response): Promise<void> {
   const contestId = String(req.query.contestId ?? '');
@@ -218,7 +218,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   };
 
   const send = (event: 'snapshot' | LiveKind, row: MarketOdds | null): void => {
-    const odds = row === null ? null : servedNow(row);
+    const odds = row === null ? null : servedNow(row, Date.now());
     const heldBack = odds !== null && isWithdrawn(odds);
     const goesOrComesBack = heldBack !== sentHeldBack;
     sentRow = row;
@@ -228,8 +228,9 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     shedIfSlow();
   };
 
-  const startFor = (row: MarketOdds): string | null => (startReadAt < tooOldFrom(row.pollCapturedAt) - START_READ_LEAD_MS ? null : startsAt);
-  const servedNow = (row: MarketOdds): MarketOdds => servedAt(row, startFor(row), Date.now());
+  const msOfStartFor = (row: MarketOdds, now: number): number =>
+    startReadAt < tooOldFrom(row.pollCapturedAt) - START_READ_LEAD_MS ? 0 : msUntilTooOld(startReadAt, now);
+  const servedNow = (row: MarketOdds, now: number): MarketOdds => servedAt(row, msOfStartFor(row, now) > 0 ? startsAt : null, now);
   const isWithdrawn = (odds: MarketOdds): boolean => odds.blend.noNumberReason === READ_TOO_OLD;
 
   const setAgeTimers = (): void => {
@@ -237,20 +238,21 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     clearTimeout(startTimer);
     if (sentRow === null || sentRow.blend.noNumberReason !== null) return;
     const now = Date.now();
-    const left = msUntilTooOld(sentRow.pollCapturedAt, now);
+    const [ofNumber, ofStart] = [msUntilTooOld(sentRow.pollCapturedAt, now), msOfStartFor(sentRow, now)];
+    const left = ofNumber > 0 ? ofNumber : ofStart;
     if (left > 0) {
       limitTimer = setTimeout(judgeAgain, left);
       limitTimer.unref?.();
     }
     if (!hasStarted(startsAt, now + left)) return;
-    const wait = startFor(sentRow) === null ? left - START_READ_LEAD_MS : startReadAt + START_READ_AGAIN_MS - now;
+    const wait = Math.max(ofNumber, ofStart) - START_READ_LEAD_MS;
     startTimer = setTimeout(() => void readStartAgain(), Math.max(wait, nextStartReadAt - now, 0));
     startTimer.unref?.();
   };
 
   const judgeAgain = (): void => {
     if (closed || sentRow === null) return;
-    if (isWithdrawn(servedNow(sentRow)) === sentHeldBack) setAgeTimers();
+    if (isWithdrawn(servedNow(sentRow, Date.now())) === sentHeldBack) setAgeTimers();
     else send('change', sentRow);
   };
 

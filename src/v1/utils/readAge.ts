@@ -37,15 +37,15 @@ const NO_TOTAL_BLEND: TotalBlend = {
 export type AnswerAt<T> = (now: number) => T;
 
 /** The first moment at which a read is too old, in milliseconds; NaN for a time that cannot be read. */
-export function tooOldFrom(readAt: string): number {
-  return Date.parse(readAt) + FIRST_MS_TOO_OLD;
+export function tooOldFrom(readAt: string | number): number {
+  return new Date(readAt).getTime() + FIRST_MS_TOO_OLD;
 }
 
 /**
  * The milliseconds from `now` until a read is too old, and 0 once it is. A time that cannot be read is too old. It is
  * never longer than for a read of this moment, also where the clock is behind the time of the read.
  */
-export function msUntilTooOld(readAt: string, now: number): number {
+export function msUntilTooOld(readAt: string | number, now: number): number {
   const left = tooOldFrom(readAt) - now;
   return left > 0 ? Math.min(left, FIRST_MS_TOO_OLD) : 0;
 }
