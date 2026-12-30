@@ -47,3 +47,6 @@
  * a term of its own.
  */
 export const CONTESTS_VIEW = 'contests_effective';
+
+/** One close for each network, game and market, with the source of its number. The off-chain writer can take one again in place. */
+export const CLOSING_LINES = 'closing_lines';

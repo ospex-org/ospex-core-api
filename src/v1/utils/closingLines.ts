@@ -48,6 +48,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { logger } from '../../lib/logger.js';
 import type { MarketType } from '../../lib/speculation.js';
+import { CLOSING_LINES } from '../../lib/tables.js';
 import { BLEND_SOURCE } from './odds.js';
 import type { ClosingLine, Speculation } from './speculations.js';
 
@@ -380,7 +381,7 @@ export async function attachClosingLines(
       const chunk = jsonoddsIds.slice(i, i + PAGE);
       for (let offset = 0; ; offset += PAGE) {
         const { data, error } = await sb
-          .from('closing_lines')
+          .from(CLOSING_LINES)
           .select(CLOSING_LINE_COLUMNS)
           .eq('network', network)
           .eq('confidence', 'fresh')

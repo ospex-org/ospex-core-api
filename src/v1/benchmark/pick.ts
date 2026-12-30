@@ -3,7 +3,7 @@
  *
  * The detail behind a card on `/v1/benchmark/picks`. Small, because indexer
  * migrations 083 and 086 already did the hard part: `public.benchmark_pick_ledger`
- * is the published projection, and this endpoint is a keyed read of it plus two
+ * is the published projection, and this endpoint is a keyed read of it plus three
  * lookups for things the view does not carry.
  *
  * ## The key identifies at most one row, and that is a property of the view
@@ -75,7 +75,9 @@
 import type { Request, Response } from 'express';
 import { loadConfig } from '../../lib/env.js';
 import { getSupabase } from '../../lib/supabase.js';
+import { CLOSING_LINES } from '../../lib/tables.js';
 import type { ApiError } from '../../middleware/errorHandler.js';
+import { closingOf, GRADE_METHODOLOGY, readBlendedCloses, type WireClosing } from './closing.js';
 import { BENCHMARK, REVEAL_EMBED, respondToQueryError } from './source.js';
 import {
   axesOf,
@@ -172,7 +174,7 @@ function withoutPick(
   state: PickState,
   conflict: Record<string, unknown> | null,
 ): Record<string, unknown> {
-  return { ...identity, state, pick: null, conflict, axisScale: { min: 1, max: 5 } };
+  return { ...identity, state, pick: null, conflict, axisScale: { min: 1, max: 5 }, methodology: GRADE_METHODOLOGY };
 }
 
 /**
@@ -190,16 +192,12 @@ function withoutPick(
  *     into "not held" — the exact `3g-nullish` collapse that a sibling repo's
  *     stratum predicate was caught on.
  */
-function toPickBody(row: LedgerRow, writeup: string | null, sealedAt: string | null, revealedAt: string | null): Record<string, unknown> {
+function toPickBody(row: LedgerRow, closing: WireClosing, writeup: string | null, sealedAt: string | null, revealedAt: string | null): Record<string, unknown> {
   const american = decimalToAmerican(row.pick_price_decimal);
   const away = { name: row.away_team_name, abbreviation: row.away_team_abbreviation };
   const home = { name: row.home_team_name, abbreviation: row.home_team_abbreviation };
   const side = resolveSelectionSide(row.selection, away, home);
-  // Both numbers go through the SAME helper. They used to be two copies of the
-  // same expression twelve lines apart, and review caught the second still
-  // serving a raw HOME handicap after the first was fixed — see `sidedLine`.
   const pickLine = sidedLine(row.market, row.line);
-  const closingLine = sidedLine(row.market, row.closing_line);
 
   return {
     participantId: row.participant_id,
@@ -226,17 +224,7 @@ function toPickBody(row: LedgerRow, writeup: string | null, sealedAt: string | n
     homeLine: pickLine.homeLine,
     priceDecimal: row.pick_price_decimal,
     priceAmerican: american,
-    closing: {
-      line: closingLine.line,
-      awayLine: closingLine.awayLine,
-      homeLine: closingLine.homeLine,
-      priceDecimal: row.closing_price_decimal,
-      priceAmerican: decimalToAmerican(row.closing_price_decimal),
-      capturedAt: row.closing_captured_at,
-      // Close readiness as its own field rather than an inferred null: a null
-      // `capturedAt` and "no close was taken" are the same bytes otherwise.
-      ready: row.closing_captured_at !== null,
-    },
+    closing,
     clv: {
       pct: row.clv_pct,
       marginAdjustedPct: row.margin_adjusted_clv_pct,
@@ -356,6 +344,12 @@ export async function getBenchmarkPickHandler(req: Request, res: Response): Prom
 
   const row = ledger.data as unknown as LedgerRow;
 
+  const blended = await readBlendedCloses(sb, config.network, [row]);
+  if ('error' in blended) {
+    respondToQueryError(res, blended.error, CLOSING_LINES);
+    return;
+  }
+
   // Keyed on the row the view already confirmed live — see the header on why
   // that ordering is what makes these two reads safe without a cohort filter.
   const writeupRes = await sb
@@ -393,6 +387,7 @@ export async function getBenchmarkPickHandler(req: Request, res: Response): Prom
     state: 'published' satisfies PickState,
     conflict: null,
     axisScale: { min: 1, max: 5 },
-    pick: toPickBody(row, writeup, t?.sealed_at ?? null, t?.benchmark_decision_reveals?.revealed_at ?? null),
+    methodology: GRADE_METHODOLOGY,
+    pick: toPickBody(row, closingOf(row, blended.closes), writeup, t?.sealed_at ?? null, t?.benchmark_decision_reveals?.revealed_at ?? null),
   });
 }

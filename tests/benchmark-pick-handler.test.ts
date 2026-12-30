@@ -96,7 +96,19 @@ afterEach(async () => {
   vi.resetModules();
 });
 
+/** A close made from several bookmakers' prices, taken at the time that {@link ledgerRow} holds. */
+function blendedClose(market: string): Record<string, unknown> {
+  return {
+    network: 'polygon',
+    jsonodds_id: GAME,
+    market,
+    source: 'ospex_blend',
+    value_captured_at: ledgerRow().closing_captured_at,
+  };
+}
+
 interface Tables {
+  closing_lines?: Array<Record<string, unknown>>;
   benchmark_pick_ledger?: Array<Record<string, unknown>>;
   benchmark_pick_ledger_conflicts?: Array<Record<string, unknown>>;
   benchmark_pick_writeups?: Array<Record<string, unknown>>;
@@ -110,6 +122,7 @@ async function call(
   override?: (req: CapturedRequest) => FakeReply | undefined,
 ): Promise<{ fake: FakePostgrest; body: Record<string, unknown>; status: number }> {
   const data: Tables = {
+    closing_lines: ['moneyline', 'spread', 'total'].map(blendedClose),
     benchmark_pick_ledger: [ledgerRow()],
     benchmark_pick_ledger_conflicts: [],
     benchmark_pick_writeups: [{ writeup: 'Because the Yankees are short.' }],
