@@ -4,6 +4,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BETTING_SET } from '../src/lib/bettingSet.js';
 import { GAME_KEY_COLUMN } from '../src/v1/utils/gameByKey.js';
 import type { Game, MarketsAnswer, MarketsListing } from '../src/v3/wire.js';
+import { HELD_BACK_TEAM_BLEND, HELD_BACK_TOTAL_BLEND } from './helpers/blendRow.js';
+import { setClock } from './helpers/clock.js';
 import { refusalBody, sidePageBody, type CourierReply, type QuoteFixture } from './helpers/fakeCourier.js';
 import { callKey, type CallAnswer } from './helpers/fakeNode.js';
 import { HAWKS, ISLANDERS, KEY_470, reference470, reference472, SHARKS, SIXERS, startV3App, type V3App } from './helpers/v3App.js';
@@ -31,6 +33,7 @@ const FIRST_PAGED_GAME = 600;
 
 const running: V3App[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   for (const app of running.splice(0)) await app.close();
   vi.restoreAllMocks();
 });
@@ -182,6 +185,34 @@ describe('the game id is never the games-table key', () => {
       referenceOverride: (request) => (request.path === '/rest/v1/current_odds' ? { status: 500, body: { message: 'a made-up failure', code: 'XX000' } } : undefined),
     });
     expect((await listing(failing)).games[0]?.reference).toEqual({ shown: false, why: 'read-failed' });
+  });
+
+  it('gives each reference market without its number once its newest read is more than 186 seconds old, and as it is stored from the start', async () => {
+    const app = await start({ node: listNode('open.three'), courier: booksCourier(book470), reference: reference470() });
+    const stored = EXAMPLE.answer.shown ? EXAMPLE.answer.value.games[0]?.reference : undefined;
+    if (stored?.shown !== true) throw new Error('the example answer shows no reference');
+    const { moneyline, spread, total } = stored.value;
+    const none = { moneyline: { ...moneyline, awayOddsAmerican: null, homeOddsAmerican: null, blend: HELD_BACK_TEAM_BLEND } };
+    const seen: unknown[] = [];
+    for (const moment of ['2026-12-04T12:21:33.511Z', '2026-12-04T12:21:33.512Z', '2026-12-04T12:21:33.673Z', '2026-12-05T00:00:00.000Z']) {
+      setClock(moment);
+      seen.push((await listing(app)).games[0]?.reference);
+    }
+    expect(seen).toEqual([
+      stored,
+      { shown: true, value: { ...stored.value, ...none } },
+      {
+        shown: true,
+        value: {
+          ...none,
+          spread: { ...spread, awayLine: null, homeLine: null, awayOddsAmerican: null, homeOddsAmerican: null, blend: HELD_BACK_TEAM_BLEND },
+          total: { ...total, line: null, overOddsAmerican: null, underOddsAmerican: null, blend: HELD_BACK_TOTAL_BLEND },
+        },
+      },
+      stored,
+    ]);
+    setClock('2026-12-04T12:21:33.673Z');
+    expect((await app.tool('list_markets', { sport: 'nba' })).text).toContain('moneyline away not set, home not set; spread home not set at not set, away at not set; total not set,');
   });
 });
 

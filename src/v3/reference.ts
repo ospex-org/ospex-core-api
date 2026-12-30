@@ -1,10 +1,10 @@
 import { logger } from '../lib/logger.js';
 import { readGameOdds } from '../v1/gameOdds.js';
 import { resolveTeams } from '../v1/games.js';
-import { findGameByKey, GAME_KEY_COLUMN } from '../v1/utils/gameByKey.js';
+import { findGameByKey, GAME_KEY_COLUMN, GAME_START_COLUMN, startOf } from '../v1/utils/gameByKey.js';
 import type { Reference, ReferenceWhy, Shown } from './wire.js';
 
-const REFERENCE_COLUMNS = `${GAME_KEY_COLUMN}, sport, home_team_id, away_team_id`;
+const REFERENCE_COLUMNS = `${GAME_KEY_COLUMN}, ${GAME_START_COLUMN}, sport, home_team_id, away_team_id`;
 
 /** The game the chain names, as the reference row must name it too: its teams and its league, unbounded and uncleaned. */
 export interface NamedGame {
@@ -39,7 +39,7 @@ export function referenceReader(network: string): ReferenceReader {
       const teams = await resolveTeams([{ home_team_id: homeId, away_team_id: awayId }]);
       const named = teams.get(homeId)?.name === game.home && teams.get(awayId)?.name === game.away && sport === game.league;
       if (!named) return notShown('names-differ');
-      const odds = await readGameOdds(network, key);
+      const odds = await readGameOdds(network, key, startOf(found.row));
       if (!odds.ok) {
         logger.warn({ err: odds.message }, 'v3 reference: odds not read');
         return notShown('read-failed');

@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../src/lib/env.js';
 import {
   applyFilters,
@@ -11,7 +11,8 @@ import {
   type FakeReply,
 } from './helpers/fakePostgrest.js';
 import { tableOf } from './helpers/mcpBook.js';
-import { BLEND_COLUMNS, ONE_FEED_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
+import { BLEND_COLUMNS, HELD_BACK_TEAM_BLEND, HELD_BACK_TOTAL_BLEND, ONE_FEED_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
+import { setClock } from './helpers/clock.js';
 
 type Row = Record<string, unknown>;
 type Tables = Record<string, readonly Row[]>;
@@ -56,7 +57,7 @@ const GAMES_SET_NUMBER = '105';
 const SLUG_A = 'bos-mil-2026-12-09';
 const THIRD_FEED_ID = 'third-feed-made-up-id';
 const UNPLANTED = 'selected columns that no planted row names';
-const CLOCK = '2026-12-09T23:45:00.000Z';
+const CLOCK = '2026-12-09T23:42:00.000Z';
 const FIRST_ADDRESS = '198.18.0.1';
 const SECOND_ADDRESS = '198.18.0.2';
 const THIRD_ADDRESS = '198.18.0.3';
@@ -64,7 +65,7 @@ const READ_LIMIT = 600;
 const LIMITER_CASE_MS = 60_000;
 const FIRST_IMPORT_MS = 60_000;
 
-const GAMES_READ_COLUMNS = ['jsonodds_id'];
+const GAMES_READ_COLUMNS = ['jsonodds_id', 'match_time'];
 const ODDS_READ_COLUMNS = [
   'away_odds_american',
   'away_p_market',
@@ -506,6 +507,8 @@ beforeAll(async () => {
   vi.resetModules();
 }, FIRST_IMPORT_MS);
 
+beforeEach(() => setClock(CLOCK));
+
 afterEach(async () => {
   vi.useRealTimers();
   for (const server of servers.splice(0)) {
@@ -853,6 +856,49 @@ describe('GET /v1/games/:gameId/odds — a number made from several bookmakers',
   });
 });
 
+describe('GET /v1/games/:gameId/odds — the age of the newest read', () => {
+  const [LAST_MOMENT, TOO_OLD, LAST_BEFORE_THE_START, AT_THE_START] = [
+    '2026-12-09T23:44:36.412Z',
+    '2026-12-09T23:44:36.413Z',
+    '2026-12-10T00:59:59.999Z',
+    '2026-12-10T01:00:00.000Z',
+  ];
+  const { moneyline, spread, total } = ODDS_A.odds;
+  const HELD_BACK = {
+    moneyline: { ...moneyline, awayOddsAmerican: null, homeOddsAmerican: null, blend: HELD_BACK_TEAM_BLEND },
+    spread: { ...spread, awayLine: null, homeLine: null, awayOddsAmerican: null, homeOddsAmerican: null, blend: HELD_BACK_TEAM_BLEND },
+    total: { ...total, line: null, overOddsAmerican: null, underOddsAmerican: null, blend: HELD_BACK_TOTAL_BLEND },
+  };
+
+  it('serves the numbers for 186 seconds, then the reason and the time of that read, and the stored numbers again from the start', async () => {
+    const running = await startApp(BOOK);
+    const seen: unknown[] = [];
+    for (const moment of [LAST_MOMENT, TOO_OLD, LAST_BEFORE_THE_START, AT_THE_START]) {
+      setClock(moment);
+      seen.push((await read(running, oddsPath(KEY_A))).body);
+    }
+    const heldBack = { gameId: KEY_A, odds: HELD_BACK };
+    expect(seen).toEqual([ODDS_A, heldBack, heldBack, ODDS_A]);
+  });
+
+  it('holds back the market whose read is old and no other, and gives the number of the next read', async () => {
+    const later = { ...A_TOTAL, polled: '2026-12-09T23:44:30.000000+00:00' };
+    const tables = (stamps: Stamps): Tables => ({
+      games: [gameRow('polygon', KEY_A)],
+      current_odds: [
+        oddsRow('polygon', KEY_A, 'spread', { line: -3.5, away: -110, home: -110 }, stamps),
+        oddsRow('polygon', KEY_A, 'total', { line: 224.5, away: -115, home: -105 }, later),
+      ],
+    });
+    setClock(TOO_OLD);
+    const fresh = { ...total, pollCapturedAt: later.polled };
+    const old = await read(await startApp(tables(A_SPREAD)), oddsPath(KEY_A));
+    expect(old.body).toEqual({ gameId: KEY_A, odds: { moneyline: null, spread: HELD_BACK.spread, total: fresh } });
+    const next = await read(await startApp(tables({ ...A_SPREAD, polled: later.polled })), oddsPath(KEY_A));
+    expect(next.body).toEqual({ gameId: KEY_A, odds: { moneyline: null, spread: { ...spread, pollCapturedAt: later.polled }, total: fresh } });
+  });
+});
+
 describe("GET /v1/games/:gameId/odds — one feed's price", () => {
   it('is not served: its market is null, beside a market with a number made from several bookmakers', async () => {
     const running = await startApp({
@@ -1125,8 +1171,6 @@ describe('GET /v1/games/:gameId/odds — the read limit', () => {
   it(
     'answers 600 reads in one minute from one address, refuses the 601st with 429, and still answers another address',
     async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date(CLOCK));
       const running = await startApp(BOOK);
       const statuses: number[] = [];
       for (let sent = 0; sent < READ_LIMIT; sent += 1) {
@@ -1153,8 +1197,6 @@ describe('GET /v1/games/:gameId/odds — the read limit', () => {
   it(
     'counts the odds route, the detail route and the games list against one budget per address',
     async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date(CLOCK));
       const running = await startApp(BOOK);
       const statuses: number[] = [];
       for (let sent = 0; sent < READ_LIMIT / 2; sent += 1) {

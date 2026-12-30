@@ -4,6 +4,8 @@
  * Returns the latest `current_odds` rows for the contest's underlying
  * upstream game (jsonodds row), keyed by market. One entry per market —
  * `null` for markets that hold no number made from several bookmakers' prices.
+ * They are read as `GET /v1/games/:gameId/odds` reads them (`readGameOdds`), so
+ * a market of a game to come has no number while its newest read is too old.
  *
  * Scope: this is **upstream reference odds** — what the broader sports
  * betting market is currently pricing the game at, captured upstream by
@@ -31,23 +33,13 @@ import { loadConfig } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
 import { getSupabase } from '../lib/supabase.js';
 import type { ApiError } from '../middleware/errorHandler.js';
-import {
-  rowToMarketOdds,
-  CURRENT_ODDS_COLUMNS,
-  type MarketOddsRow,
-  type MoneylineOdds,
-  type SpreadOdds,
-  type TotalOdds,
-} from './utils/odds.js';
+import { readGameOdds, type GameOdds } from './gameOdds.js';
+import { readGameStart } from './utils/gameByKey.js';
 
 interface ContestOddsResponse {
   contestId: string;
   jsonoddsId: string | null;
-  odds: {
-    moneyline: MoneylineOdds | null;
-    spread: SpreadOdds | null;
-    total: TotalOdds | null;
-  };
+  odds: GameOdds;
 }
 
 interface ContestRow {
@@ -129,20 +121,13 @@ export async function getCurrentOddsHandler(req: Request, res: Response): Promis
     return;
   }
 
-  // Step 2 — fetch current_odds for this jsonoddsId. Filter to network
-  // because (network, jsonodds_id, market) is the row scope; without
-  // the network filter, mainnet and amoy rows for the same upstream
-  // game id would collide.
-  const oddsRes = await sb
-    .from('current_odds')
-    .select(CURRENT_ODDS_COLUMNS)
-    .eq('network', network)
-    .eq('jsonodds_id', jsonoddsId);
+  const start = await readGameStart(network, jsonoddsId);
+  const read = start.ok ? await readGameOdds(network, jsonoddsId, start.startsAt) : start;
 
-  if (oddsRes.error) {
+  if (!read.ok) {
     logger.error(
-      { err: oddsRes.error.message, contestId, jsonoddsId },
-      'odds: current_odds query failed',
+      { err: read.message, contestId, jsonoddsId },
+      'odds: game start or current_odds query failed',
     );
     res.status(500).json({
       error: 'Failed to fetch odds.',
@@ -151,25 +136,10 @@ export async function getCurrentOddsHandler(req: Request, res: Response): Promis
     return;
   }
 
-  const rows = (oddsRes.data ?? []) as unknown as MarketOddsRow[];
-  const odds: ContestOddsResponse['odds'] = {
-    moneyline: null,
-    spread: null,
-    total: null,
-  };
-
-  for (const row of rows) {
-    const shape = rowToMarketOdds(row);
-    if (shape === null) continue; // defensive: unknown market value
-    if (shape.market === 'moneyline') odds.moneyline = shape;
-    else if (shape.market === 'spread') odds.spread = shape;
-    else odds.total = shape;
-  }
-
   const response: ContestOddsResponse = {
     contestId,
     jsonoddsId,
-    odds,
+    odds: read.odds,
   };
   res.status(200).json(response);
 }

@@ -55,6 +55,7 @@ export const SIXERS = 'Philadelphia 76ers';
 const HAWKS_ID = 'team-hawks';
 const SIXERS_ID = 'team-76ers';
 const NETWORK = 'polygon';
+const GAMES_START = '2026-12-05T00:00:00+00:00';
 
 /** Game 470's games-data rows: its games row, its two teams and its three markets' odds, as they were served on 12/4. */
 export function reference470(): Tables {
@@ -74,7 +75,7 @@ export function reference470(): Tables {
     ...BLEND_COLUMNS,
   });
   return {
-    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_470, sport: 'nba', home_team_id: HAWKS_ID, away_team_id: SIXERS_ID }],
+    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_470, match_time: GAMES_START, sport: 'nba', home_team_id: HAWKS_ID, away_team_id: SIXERS_ID }],
     teams: [
       { id: HAWKS_ID, name: HAWKS, abbrev: 'ATL' },
       { id: SIXERS_ID, name: SIXERS, abbrev: 'PHI' },
@@ -113,7 +114,7 @@ export function reference472(): Tables {
     ...BLEND_COLUMNS,
   });
   return {
-    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_472, sport: 'nhl', home_team_id: 'team-islanders', away_team_id: 'team-sharks' }],
+    games: [{ network: NETWORK, [GAME_KEY_COLUMN]: KEY_472, match_time: GAMES_START, sport: 'nhl', home_team_id: 'team-islanders', away_team_id: 'team-sharks' }],
     teams: [
       { id: 'team-islanders', name: ISLANDERS, abbrev: 'NYI' },
       { id: 'team-sharks', name: SHARKS, abbrev: 'SJ' },

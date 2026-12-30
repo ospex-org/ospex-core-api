@@ -5,7 +5,8 @@
  *
  * Both are blends, made from several bookmakers' prices. A row of any other
  * source is never read, so a market without a blend is left out, whatever else
- * is stored for it.
+ * is stored for it. The standing number of a game to come is left out too while
+ * its newest read is too old (`utils/readAge.ts`).
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -14,7 +15,9 @@ import { loadConfig } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
 import { getSupabase } from '../lib/supabase.js';
 import type { ApiError } from '../middleware/errorHandler.js';
+import { readGameStart } from './utils/gameByKey.js';
 import { BLEND_SOURCE, type OddsMarket } from './utils/odds.js';
+import { isHeldBack } from './utils/readAge.js';
 
 const MARKETS: readonly OddsMarket[] = ['moneyline', 'spread', 'total'];
 const FIRST_COLUMNS = 'market, line, away_odds_american, home_odds_american, captured_at';
@@ -103,16 +106,16 @@ async function readFirst(sb: SupabaseClient, jsonoddsId: string): Promise<BlendR
   });
 }
 
-/** The blends that stand on the board now. Throws on a failed read. */
+/** The blends that stand on the board now, without those held back for the age of their read. Throws on a failed read. */
 async function readStanding(sb: SupabaseClient, network: string, jsonoddsId: string): Promise<BlendRow[]> {
-  const { data, error } = await sb
-    .from('current_odds')
-    .select(STANDING_COLUMNS)
-    .eq('network', network)
-    .eq('jsonodds_id', jsonoddsId)
-    .eq('source', BLEND_SOURCE);
+  const [start, { data, error }] = await Promise.all([
+    readGameStart(network, jsonoddsId),
+    sb.from('current_odds').select(STANDING_COLUMNS).eq('network', network).eq('jsonodds_id', jsonoddsId).eq('source', BLEND_SOURCE),
+  ]);
+  if (!start.ok) throw new Error(start.message);
   if (error) throw new Error(`current_odds read failed: ${error.message}`);
-  return data as BlendRow[];
+  const now = Date.now();
+  return (data as BlendRow[]).filter((row) => !isHeldBack(row.captured_at, start.startsAt, now));
 }
 
 function movementOf(opener: SidedSnapshot, current: SidedSnapshot): OddsHistoryResponse['lineMovement'] {

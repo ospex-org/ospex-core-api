@@ -2,9 +2,10 @@
  * Handler-level tests for GET /v1/contests/:contestId/odds. Mocks
  * loadConfig + getSupabase so the test never touches a real network.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
-import { BLEND_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
+import { BLEND_COLUMNS, HELD_BACK_TOTAL_BLEND, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
+import { setClock } from './helpers/clock.js';
 
 const supabaseMock = vi.hoisted(() => ({ getSupabase: vi.fn() }));
 const envMock = vi.hoisted(() => ({
@@ -87,6 +88,58 @@ function makeSupabase(tables: Record<string, MockResponse | MockResponse[]>): {
     },
   };
 }
+
+beforeEach(() => setClock('2026-05-08T22:01:00Z'));
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('GET /v1/contests/:contestId/odds and the age of the newest read', () => {
+  const [LAST_MOMENT, TOO_OLD, START] = ['2026-05-08T22:03:36.000Z', '2026-05-08T22:03:36.001Z', '2026-05-08T23:05:00.000Z'];
+  const TIMES = { upstreamLastUpdated: '2026-05-08T22:00:00Z', pollCapturedAt: '2026-05-08T22:00:30Z', changedAt: '2026-05-08T21:40:00Z' };
+  const SERVED = { ...TIMES, market: 'total', line: 8.5, overOddsAmerican: -105, underOddsAmerican: -115, blend: TOTAL_BLEND };
+  const HELD_BACK = { ...TIMES, market: 'total', line: null, overOddsAmerican: null, underOddsAmerican: null, blend: HELD_BACK_TOTAL_BLEND };
+  const TOTAL_ROW = {
+    jsonodds_id: 'jo-abc',
+    market: 'total',
+    line: 8.5,
+    away_odds_american: -105,
+    home_odds_american: -115,
+    upstream_last_updated: TIMES.upstreamLastUpdated,
+    poll_captured_at: TIMES.pollCapturedAt,
+    changed_at: TIMES.changedAt,
+    ...BLEND_COLUMNS,
+  };
+
+  async function ask(moment: string, games: MockResponse): Promise<FakeRes> {
+    setClock(moment);
+    supabaseMock.getSupabase.mockReturnValue(
+      makeSupabase({ contests: { data: { jsonodds_id: 'jo-abc' }, error: null }, games, current_odds: { data: [TOTAL_ROW], error: null } }),
+    );
+    const res = makeRes();
+    await getCurrentOddsHandler(makeReq({ contestId: '42' }), res as unknown as Response);
+    return res;
+  }
+  const GAME: MockResponse = { data: { jsonodds_id: 'jo-abc', match_time: START }, error: null };
+
+  it.each([
+    ['the number at 186 seconds', LAST_MOMENT, GAME, SERVED],
+    ['no number after that, with the reason and the time of the read', TOO_OLD, GAME, HELD_BACK],
+    ['the stored number from the start of the game', START, GAME, SERVED],
+    ['the number at 186 seconds for a game without a row', LAST_MOMENT, { data: null, error: null }, SERVED],
+    ['no number after that for a game without a row', TOO_OLD, { data: null, error: null }, HELD_BACK],
+  ])('serves %s', async (_name, moment, games, total) => {
+    const res = await ask(moment, games);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ contestId: '42', jsonoddsId: 'jo-abc', odds: { moneyline: null, spread: null, total } });
+  });
+
+  it('answers 500 when the start of the game cannot be read, and never a number of an unknown age', async () => {
+    const res = await ask(LAST_MOMENT, { data: null, error: { message: 'a made-up database failure' } });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Failed to fetch odds.', code: 'INTERNAL_ERROR' });
+  });
+});
 
 describe('GET /v1/contests/:contestId/odds', () => {
   it('returns 400 when contestId is non-numeric', async () => {

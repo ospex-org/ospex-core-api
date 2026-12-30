@@ -32,6 +32,15 @@
  * one (coalesced latest) delta — odds is latest-state and single-market, so an
  * older buffered delta is always superseded — keeping per-connection memory
  * bounded even if a snapshot read stalls during active updates.
+ *
+ * The number of a game to come is held back once its newest read is too old
+ * (`utils/readAge.ts`), and no row changes at that moment. So each number that is
+ * sent sets a timer for it. The timer sends the same row as a `change` without
+ * its number, with the reason, also while the stream is `degraded`. The watermark
+ * stays at the row, and the next read of it brings the number back as a `change`,
+ * though the row itself is only a refresh. The timer reads nothing where the game
+ * is still to come by the start that was read with the last snapshot. Where it is
+ * not, it reads the start once more, since a start can be moved to later.
  */
 
 import type { Request, Response } from 'express';
@@ -39,6 +48,7 @@ import { loadConfig } from '../../lib/env.js';
 import { logger } from '../../lib/logger.js';
 import { getSupabase } from '../../lib/supabase.js';
 import type { ApiError } from '../../middleware/errorHandler.js';
+import { readGameStart } from '../utils/gameByKey.js';
 import {
   fetchMarketSnapshot,
   isOddsMarket,
@@ -46,6 +56,7 @@ import {
   type MarketOdds,
   type OddsMarket,
 } from '../utils/odds.js';
+import { hasStarted, isHeldBack, msUntilTooOld, READ_TOO_OLD, servedAt } from '../utils/readAge.js';
 import { registerStream, release } from './connections.js';
 import { HEARTBEAT_MS, acquireStreamSlot, makeShedIfSlow } from './common.js';
 import { getOddsHub, type OddsSubscriber } from './oddsHub.js';
@@ -98,6 +109,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   let sub: OddsSubscriber | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let ageTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   // Set once the stream is open (after initSse); a graceful shutdown invokes it
   // to end the response. No-op until then, so a disconnect during the pre-stream
@@ -108,6 +120,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     closed = true;
     if (heartbeat) clearInterval(heartbeat);
     if (retryTimer) clearTimeout(retryTimer);
+    if (ageTimer) clearTimeout(ageTimer);
     if (sub) getOddsHub().unsubscribe(sub);
     release(ip);
     deregisterStream();
@@ -172,6 +185,9 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
   let bufferedOdds: MarketOdds | undefined;
   let buffered = BEFORE_ANY_ROW;
   let bufferedChange = BEFORE_ANY_ROW;
+  let sentRow: MarketOdds | null = null;
+  let sentHeldBack = false;
+  let startsAt: string | null = null;
 
   const shedIfSlow = makeShedIfSlow(res, (pending) =>
     logger.warn({ contestId, market, pending }, 'odds stream: shedding slow client (backpressure)'),
@@ -183,14 +199,49 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
     writeEvent(res, 'degraded', { reason });
   };
 
+  const send = (event: 'snapshot' | LiveKind, row: MarketOdds | null): void => {
+    const odds = row === null ? null : servedAt(row, startsAt, Date.now());
+    const heldBack = odds?.blend.noNumberReason === READ_TOO_OLD;
+    const goesOrComesBack = heldBack !== sentHeldBack;
+    sentRow = row;
+    sentHeldBack = heldBack;
+    writeEvent(res, event === 'refresh' && goesOrComesBack ? 'change' : event, { contestId, market, odds });
+    setAgeTimer();
+    shedIfSlow();
+  };
+
+  const setAgeTimer = (): void => {
+    clearTimeout(ageTimer);
+    if (closed || sentRow === null || sentHeldBack || sentRow.blend.noNumberReason !== null) return;
+    ageTimer = setTimeout(() => void holdBackIfTooOld(), msUntilTooOld(sentRow.pollCapturedAt, Date.now()));
+    ageTimer.unref?.();
+  };
+
+  const holdBackIfTooOld = async (): Promise<void> => {
+    if (hasStarted(startsAt, Date.now())) await readStartAgain();
+    if (closed || sentRow === null || sentHeldBack) return;
+    const now = Date.now();
+    if (isHeldBack(sentRow.pollCapturedAt, startsAt, now)) send('change', sentRow);
+    else if (msUntilTooOld(sentRow.pollCapturedAt, now) > 0) setAgeTimer();
+  };
+
+  const readStartAgain = async (): Promise<void> => {
+    try {
+      const start = await readGameStart(net, jid);
+      if (!start.ok) throw new Error(start.message);
+      startsAt = start.startsAt;
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err), contestId, market }, 'odds stream: game start query failed');
+    }
+  };
+
   // Emit a live delta iff it's newer than the last thing we emitted — the
   // convergence + dedup guard.
   const emitLive = (kind: LiveKind, odds: MarketOdds): void => {
     const times = timesOf(odds);
     if (isLate(times, emitted)) return;
     emitted = times;
-    writeEvent(res, kind, { contestId, market, odds });
-    shedIfSlow();
+    send(kind, odds);
   };
 
   // Coalesce into the single buffer slot: keep the newest odds, and separately
@@ -259,7 +310,10 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
         ok = true;
         let odds: MarketOdds | null = null;
         try {
-          odds = await fetchMarketSnapshot(sb, net, jid, market);
+          const [start, row] = await Promise.all([readGameStart(net, jid), fetchMarketSnapshot(sb, net, jid, market)]);
+          if (!start.ok) throw new Error(start.message);
+          startsAt = start.startsAt;
+          odds = row;
         } catch (err) {
           ok = false;
           logger.error({ err: err instanceof Error ? err.message : String(err), contestId, market }, 'odds stream: snapshot query failed');
@@ -272,8 +326,7 @@ export async function getOddsStreamHandler(req: Request, res: Response): Promise
           // row as newer than the (reset) watermark and resurrect it, breaking
           // the latest-state contract.
           if (odds) emitted = newerOf(emitted, timesOf(odds));
-          writeEvent(res, 'snapshot', { contestId, market, odds: odds ?? null });
-          shedIfSlow();
+          send('snapshot', odds);
           live = true;
           // "Clean" recovery = the source stayed healthy across this whole
           // snapshot: not degraded now AND no flap raised `needsResnapshot`

@@ -9,7 +9,8 @@
  *
  * A market is `null` when the writer holds no blend for it on this network.
  * Inside a market, each price and line is the stored value, or `null` when the
- * stored value is null; it is never replaced with zero.
+ * stored value is null; it is never replaced with zero. A market of a game to
+ * come has no number while its newest read is too old (`utils/readAge.ts`).
  *
  * The key is matched exactly. It is never read as a contest id, a games-set
  * number or a slug. The `games` row decides what is known, read through the
@@ -23,7 +24,7 @@ import { loadConfig } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
 import { getSupabase } from '../lib/supabase.js';
 import type { ApiError } from '../middleware/errorHandler.js';
-import { findGameByKey, GAME_KEY_COLUMN } from './utils/gameByKey.js';
+import { findGameByKey, GAME_KEY_COLUMN, GAME_START_COLUMN, startOf } from './utils/gameByKey.js';
 import {
   CURRENT_ODDS_COLUMNS,
   rowToMarketOdds,
@@ -31,6 +32,7 @@ import {
   type SpreadOdds,
   type TotalOdds,
 } from './utils/odds.js';
+import { servedAt } from './utils/readAge.js';
 
 const ODDS_TABLE = 'current_odds';
 const NETWORK_COLUMN = 'network';
@@ -49,8 +51,16 @@ interface GameOddsResponse {
   odds: GameOdds;
 }
 
-/** The `current_odds` rows of the game keyed `key` on `network`, as the three markets' shapes; or the read's failure. */
-export async function readGameOdds(network: string, key: string): Promise<{ ok: true; odds: GameOdds } | { ok: false; message: string }> {
+/**
+ * The `current_odds` rows of the game keyed `key` on `network`, as the three markets' shapes; or the read's failure.
+ * `startsAt` is the game's start, null where it is not known: a market of a game to come has no number while its newest
+ * read is too old.
+ */
+export async function readGameOdds(
+  network: string,
+  key: string,
+  startsAt: string | null,
+): Promise<{ ok: true; odds: GameOdds } | { ok: false; message: string }> {
   const oddsRes = await getSupabase()
     .from(ODDS_TABLE)
     .select(CURRENT_ODDS_COLUMNS)
@@ -58,9 +68,11 @@ export async function readGameOdds(network: string, key: string): Promise<{ ok: 
     .eq(GAME_KEY_COLUMN, key);
   if (oddsRes.error) return { ok: false, message: oddsRes.error.message };
   const odds: GameOdds = { moneyline: null, spread: null, total: null };
+  const now = Date.now();
   for (const row of oddsRes.data) {
-    const shape = rowToMarketOdds(row);
-    if (shape === null) continue;
+    const stored = rowToMarketOdds(row);
+    if (stored === null) continue;
+    const shape = servedAt(stored, startsAt, now);
     if (shape.market === 'moneyline') odds.moneyline = shape;
     else if (shape.market === 'spread') odds.spread = shape;
     else odds.total = shape;
@@ -83,7 +95,7 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
   }
 
   const { network } = loadConfig();
-  const game = await findGameByKey(network, key, GAME_KEY_COLUMN);
+  const game = await findGameByKey(network, key, `${GAME_KEY_COLUMN}, ${GAME_START_COLUMN}`);
 
   if (game.status === 'failed') {
     logger.error({ err: game.message, gameId: key }, GAME_READ_FAILED);
@@ -102,7 +114,7 @@ export async function getGameOddsHandler(req: Request, res: Response): Promise<v
     return;
   }
 
-  const read = await readGameOdds(network, key);
+  const read = await readGameOdds(network, key, startOf(game.row));
 
   if (!read.ok) {
     logger.error({ err: read.message, gameId: key }, ODDS_READ_FAILED);

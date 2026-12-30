@@ -31,7 +31,7 @@ Live on Polygon mainnet. The API surface today:
 - `GET /v1/games/:gameId/odds` — current upstream reference odds for one game, by its `gameId`, in the same per-market shapes as `GET /v1/contests/:contestId/odds`.
 - `GET /v1/teams/aliases?sport=` — flat list of team aliases (full name / nickname / abbrev / city) joined to canonical team metadata. Consumed by `@ospex/sdk`'s resolver layer to map free-form `--side` input ("Lakers", "LAL") to a canonical team id when staking a commitment.
 - `GET /v1/contests/:contestId/odds` — current upstream reference odds for the contest's underlying game (moneyline / spread / total snapshot from `current_odds`). Per-market response shapes are explicit (no shared "line + away/home" envelope) so consumers can't misread the semantics — see "`GET /v1/contests/:contestId/odds`" below for the exact shape.
-- `GET /v1/analytics/odds-history/:contestId` — each market's first and standing number, and how far its line moved (deprecated SDK-internal use; new code should prefer `/contests/:contestId/odds` for current-state reads). It serves only numbers made from several bookmakers' prices: a market without one is left out.
+- `GET /v1/analytics/odds-history/:contestId` — each market's first and standing number, and how far its line moved (deprecated SDK-internal use; new code should prefer `/contests/:contestId/odds` for current-state reads). It serves only numbers made from several bookmakers' prices: a market without one is left out. The standing number of a game to come is left out too while its newest read is too old (see "The age of a number").
 - `DELETE /v1/commitments/:hash` — EIP-712 signed off-chain cancel; hides the maker's commitment from the public book. **Authoritative cancel is still on-chain** — see [`docs/CANCEL_FLOW.md`](./docs/CANCEL_FLOW.md).
 - **Cursor recovery:** `?since=<cursor>` recovery mode on `GET /v1/commitments`, `/v1/speculations`, `/v1/contests`; bare `GET /v1/positions` (recovery) alongside the address-scoped snapshot; `GET /v1/fills` (append-only fill events). See "Cursor recovery reads" below.
 - **SSE streams:** `GET /v1/stream/{commitments,positions,fills,speculations,contests}` — live deltas + cursor catch-up + resync over Server-Sent Events. See "SSE streams" below.
@@ -286,6 +286,13 @@ Response shape:
   - `noNumberReason`: why the market has no number, or `null` where it has one. A market without a number has no line, no price and no probability.
   - A total names its sides `over` and `under` (`overFairProbability`, and so on).
 
+**The age of a number.** The number of a game to come is served while its newest read, `pollCapturedAt`, is at most 186 seconds old.
+
+- After that the market has no number, and its `noNumberReason` is `last read too old`. Its three times stay, so `pollCapturedAt` says when the last read was. The next read brings the number back.
+- A market that is stored without a number keeps the reason that it is stored with.
+- From the game's start the stored number is served, however old it is.
+- The age is worked out when a number is served, and nothing is stored for it. The same holds for `GET /v1/games/:gameId/odds`, the reference odds of `GET /v1/markets` and the odds stream. `GET /v1/analytics/odds-history/:contestId` leaves such a number out of `current`.
+
 **Status codes**:
 
 | Status | Condition |
@@ -295,7 +302,7 @@ Response shape:
 | 200 (all `null`) | Contest exists but has no upstream `jsonoddsId` linkage, OR no blend in `current_odds` for this game |
 | 404 | Contest does not exist |
 | 400 | `contestId` is non-numeric |
-| 500 | `contests` or `current_odds` query errored (logged with `contestId` + `jsonoddsId`) |
+| 500 | `contests`, `games` or `current_odds` query errored (logged with `contestId` + `jsonoddsId`) |
 
 `network` is implicit (the API is deployment-bound to one network) and is not duplicated on each market entry. `jsonoddsId` is at the top level only — a snapshot is for one game, so per-market repetition would be noise.
 
@@ -303,7 +310,7 @@ Response shape:
 
 Current upstream reference odds for one game, by the `gameId` that `/v1/games` serves. Same source and same shapes as `GET /v1/contests/:contestId/odds`, for any game, with or without a contest.
 
-- `200`: `{ gameId, odds: { moneyline, spread, total } }`. A market is `null` only when no number made from several bookmakers' prices is stored for it. A stored one retains null prices or lines; missing numbers are never replaced with zero.
+- `200`: `{ gameId, odds: { moneyline, spread, total } }`. A market is `null` only when no number made from several bookmakers' prices is stored for it. A stored one retains null prices or lines; missing numbers are never replaced with zero. A number of a game to come goes once its newest read is too old, as on the contest route (see "The age of a number").
 - `404 NOT_FOUND`: no game has that `gameId`. It is matched exactly, and is never read as a contest id or an on-chain game id.
 - It shares the limit of 600 reads per minute per address with the other read routes in each server process.
 
@@ -843,14 +850,14 @@ Operational notes:
 
 Events:
 - `event: snapshot` — `data: { contestId, market, odds }` where `odds` is the current per-market shape (same shapes as `GET /v1/contests/:contestId/odds` — moneyline / spread / total) or `null` when no number made from several bookmakers' prices is stored for that market (or the contest has no upstream linkage). It is the baseline you're live from, and is re-sent on recovery. **The server never emits a `change`/`refresh` before a `snapshot`** — if the baseline read fails it retries (staying behind a `degraded`) rather than streaming deltas without a baseline.
-- `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced). In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A change can come with no new fetch: then `pollCapturedAt` stays as it was, and `changedAt` is later. A count that moves alone comes with the next `refresh`.
+- `event: change` — `data: { contestId, market, odds }`. A genuine price move (a tracked column changed, or `changedAt` advanced). In a `blend` a probability can move while the American price stays: that is a `change` too, as is a number that goes or comes back. A change can come with no new fetch: then `pollCapturedAt` stays as it was, and `changedAt` is later. A count that moves alone comes with the next `refresh`. When the newest read of a game to come passes 186 seconds, a `change` comes with no number and the reason `last read too old`, with the times that you already hold. The next read comes as a `change` too, also where the number is the same.
 - `event: refresh` — `data: { contestId, market, odds }`. The writer re-polled and saw no price change (liveness). Usually you only care about `change`.
-- `event: degraded` — `data: { reason }`. The internal source is behind/unavailable; updates are paused. It can arrive **before** any snapshot (the source was down at connect — you get no baseline until it recovers) or after (the source dropped). The connection stays open; on recovery the server sends a fresh `snapshot` (which fully resyncs, since odds is latest-state) and resumes live.
+- `event: degraded` — `data: { reason }`. The internal source is behind/unavailable; updates are paused, except for the `change` that takes away a number whose newest read is too old. It can arrive **before** any snapshot (the source was down at connect — you get no baseline until it recovers) or after (the source dropped). The connection stays open; on recovery the server sends a fresh `snapshot` (which fully resyncs, since odds is latest-state) and resumes live.
 - `: hb` comment heartbeats (~20s).
 
 Apply semantics:
 - **No cursor** — there's no `id:` on these events; don't try to resume with `Last-Event-ID`. On any disconnect, just reconnect; the new connection re-snapshots.
-- **Latest-state convergence** — the server only emits a delta that is newer than the last row emitted for this stream, so duplicates and out-of-order delivery are already filtered. Newer goes by `changedAt`, and between rows of one change by `pollCapturedAt`. Do not filter by `pollCapturedAt` alone: a change can have the one you already hold, or an earlier one. Treat each `change`/`refresh`/`snapshot` as the current value for `(contestId, market)`.
+- **Latest-state convergence** — the server only emits a delta that is newer than the last row emitted for this stream, so duplicates and out-of-order delivery are already filtered. Newer goes by `changedAt`, and between rows of one change by `pollCapturedAt`. Do not filter by these times yourself: a change can have the ones you already hold, or an earlier `pollCapturedAt`. Treat each `change`/`refresh`/`snapshot` as the current value for `(contestId, market)`.
 - Unknown `market` (or non-numeric `contestId`) → `400`; unknown contest → `404`; both *before* the stream opens.
 - Same gzip exemption and concurrent-connection cap as the protocol streams (shared budget; `429` when full).
 - **Graceful shutdown.** On `SIGTERM`/`SIGINT` the server ends the stream with a final `: server_shutdown` comment (no event — odds is latest-state, so there's no protocol `resync`) then closes. Reconnect re-snapshots as usual.
@@ -1222,4 +1229,6 @@ src/
       positionFetch.ts # categorize active/pendingSettle/claimable/settlementCandidates/settledLost (Supabase-only)
       speculations.ts  # shared Speculation wire shape + row→Speculation converters
       odds.ts          # shared per-market odds shapes + row→shape mapper (REST + stream)
+      gameByKey.ts     # one games row by its exact key, and the start it holds
+      readAge.ts       # how old the newest read may be for a number to be served (REST + stream)
 ```

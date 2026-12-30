@@ -1,7 +1,8 @@
 import express from 'express';
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BLEND_COLUMNS, TEAM_BLEND, TOTAL_BLEND } from './helpers/blendRow.js';
+import { setClock } from './helpers/clock.js';
 
 interface StoredAnswer {
   data: unknown;
@@ -32,7 +33,7 @@ const STAMPS = {
   changed_at: '2026-12-09T22:58:30.118204+00:00',
   ...BLEND_COLUMNS,
 };
-const GAME_ROW: StoredAnswer = { data: { jsonodds_id: KEY }, error: null };
+const GAME_ROW: StoredAnswer = { data: { jsonodds_id: KEY, match_time: '2026-12-10T01:00:00+00:00' }, error: null };
 const NO_GAME_ROW: StoredAnswer = { data: null, error: null };
 const NO_ODDS_ROWS: StoredAnswer = { data: [], error: null };
 const MADE_UP_FAILURE = { message: 'a made-up database failure' };
@@ -96,8 +97,13 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  setClock('2026-12-09T23:42:00Z');
   supabaseMock.getSupabase.mockReset();
   logMock.logger.error.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('getGameOddsHandler — the key', () => {
