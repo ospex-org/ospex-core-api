@@ -77,7 +77,10 @@ function gameText(game: Game): string[] {
   const names = game.identity.shown
     ? `away ${quoted(teams.away)} at home ${quoted(teams.home)}`
     : `its teams not shown (${game.identity.why})`;
-  lines.push(`Game ${game.gameId} (${quoted(game.league)}): ${names}. Starts ${secondsText(game.start)}; bets close ${secondsText(game.closesAt)}.`);
+  lines.push(
+    `Game ${game.gameId} (${quoted(game.league)}): ${names}. Starts ${secondsText(game.start)}. ` +
+      `Each quote has its own end time. Fills end ${secondsText(game.closesAt)}, or once the game is scored.`,
+  );
   lines.push(
     game.reference.shown
       ? `  Reference odds, from outside Ospex and not quotes on it: ${referenceText(game.reference.value)}.`

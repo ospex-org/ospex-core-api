@@ -423,7 +423,8 @@ describe('the arguments and the setting', () => {
 const OUTSIDE = { scorer: '0x7777777777777777777777777777777777777777', lineTicks: 0 };
 const HEADER =
   "Open games on Ospex, read at block 98454007 (Fri Dec 4, 7:15:00 am ET). Prices are for the bettor, in American odds with the decimal odds beside them, both rounded toward the bettor's worse price. At each price, both amounts are for the largest single quote. A later bet may not fill.";
-const GAME_470 = 'Game 470 ("nba"): away "Philadelphia 76ers" at home "Atlanta Hawks". Starts Fri Dec 4, 7:00 pm ET; bets close Sat Dec 5, 7:00 pm ET.';
+const GAME_470 =
+  'Game 470 ("nba"): away "Philadelphia 76ers" at home "Atlanta Hawks". Starts Fri Dec 4, 7:00 pm ET. Each quote has its own end time. Fills end Sat Dec 5, 7:00 pm ET, or once the game is scored.';
 const REFERENCE_470 =
   '  Reference odds, from outside Ospex and not quotes on it: moneyline away -122, home +102; spread home 1.5 at -110, away at -110; total 227, over -110, under -110.';
 const MONEYLINE_PAGE = '  Moneyline, the book at block 98454010 (Fri Dec 4, 7:15:06 am ET):';
