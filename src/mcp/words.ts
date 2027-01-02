@@ -345,3 +345,8 @@ export function blockText(block: { number: string; time: string }): string {
 export function secondsText(seconds: string): string {
   return formatEasternMs(Number(seconds) * MS_PER_SECOND) ?? `${seconds} s`;
 }
+
+/** What ends betting on a game. `closesAt` is the first second at which no fill is taken. */
+export function fillsEndText(closesAt: string): string {
+  return `Each quote has its own end time. Fills end ${secondsText(closesAt)}, or once the game is scored.`;
+}

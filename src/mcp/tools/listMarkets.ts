@@ -13,7 +13,7 @@ import {
 } from '../../v3/wire.js';
 import { answer, argumentRefused, NOT_CONFIGURED, refusal, type ToolAnswer, type ToolContext } from '../context.js';
 import { usdc } from '../takeMath.js';
-import { betLabel, blockText, formatHandicap, formatLine, quoted, secondsText, type Teams } from '../words.js';
+import { betLabel, blockText, fillsEndText, formatHandicap, formatLine, quoted, secondsText, type Teams } from '../words.js';
 
 const NOT_LISTED: Record<NotListedWhy, string> = {
   'not-open': 'no longer open',
@@ -77,7 +77,7 @@ function gameText(game: Game): string[] {
   const names = game.identity.shown
     ? `away ${quoted(teams.away)} at home ${quoted(teams.home)}`
     : `its teams not shown (${game.identity.why})`;
-  lines.push(`Game ${game.gameId} (${quoted(game.league)}): ${names}. Starts ${secondsText(game.start)}; bets close ${secondsText(game.closesAt)}.`);
+  lines.push(`Game ${game.gameId} (${quoted(game.league)}): ${names}. Starts ${secondsText(game.start)}. ${fillsEndText(game.closesAt)}`);
   lines.push(
     game.reference.shown
       ? `  Reference odds, from outside Ospex and not quotes on it: ${referenceText(game.reference.value)}.`

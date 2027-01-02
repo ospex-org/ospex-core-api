@@ -427,7 +427,7 @@ const HEAD_BLOCK_PAGE: Block = { ...H };
 const LATER_PAGE: Block = { number: '98456007', hash: `0x${'b7'.repeat(32)}`, time: String(Number(H.time) + 4000) };
 const PREPARED_227 = [
   'Prepared, not placed: "Philadelphia 76ers" (away) to win, a stake of 0.01 USDC, read at block 98454007 (Fri Dec 4, 7:15:00 am ET).',
-  'Game 470 ("nba"): away "Philadelphia 76ers" at home "Atlanta Hawks", starts Fri Dec 4, 7:00 pm ET, bets close Sat Dec 5, 7:00 pm ET.',
+  'Game 470 ("nba"): away "Philadelphia 76ers" at home "Atlanta Hawks", starts Fri Dec 4, 7:00 pm ET. Each quote has its own end time. Fills end Sat Dec 5, 7:00 pm ET, or once the game is scored.',
   "Market: moneyline. The bettor's position type is 1.",
   'The quote: order 0xca8b28989738562d503cad5abf6322c632709e93919f4d49dc5f438666e6ff3b, from the book at block 98454010 (Fri Dec 4, 7:15:06 am ET), 0.02 USDC of its stake left.',
   'Price now: -127 (1.78). If it fills as read: 0.009906 USDC staked to win 0.0078 USDC, 0.000094 USDC of the stake left unfilled.',
@@ -437,7 +437,7 @@ const PREPARED_227 = [
 ].join('\n');
 const PREPARED_ONE_LOT = [
   'Prepared, not placed: "Philadelphia 76ers" (away) to win, a stake of 0.0001 USDC, read at block 98454007 (Fri Dec 4, 7:15:00 am ET).',
-  'Game 470 ("nba"): away "Philadelphia 76ers" at home "Atlanta Hawks", starts Fri Dec 4, 7:00 pm ET, bets close Sat Dec 5, 7:00 pm ET.',
+  'Game 470 ("nba"): away "Philadelphia 76ers" at home "Atlanta Hawks", starts Fri Dec 4, 7:00 pm ET. Each quote has its own end time. Fills end Sat Dec 5, 7:00 pm ET, or once the game is scored.',
   "Market: moneyline. The bettor's position type is 1.",
   'The quote: order 0x75a5d9191359c6ee437ca0f1bd45f57e8f9db2386e03c8540a683973d98b6586, from the book at block 98454010 (Fri Dec 4, 7:15:06 am ET), 0.0002 USDC of its stake left.',
   'Price now: +200 (3.00). If it fills as read: 0.0001 USDC staked to win 0.0002 USDC, 0 USDC of the stake left unfilled.',
