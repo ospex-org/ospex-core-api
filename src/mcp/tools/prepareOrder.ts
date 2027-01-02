@@ -14,7 +14,7 @@ import {
 } from '../../v3/wire.js';
 import { answer, argumentRefused, NOT_CONFIGURED, refusal, type ToolAnswer, type ToolContext } from '../context.js';
 import { usdc } from '../takeMath.js';
-import { betLabel, blockText, formatLine, priceText, quoted, secondsText } from '../words.js';
+import { betLabel, blockText, fillsEndText, formatLine, priceText, quoted, secondsText } from '../words.js';
 
 const NOTHING_PLACED = 'Nothing was placed.';
 
@@ -37,7 +37,7 @@ const RECORD_REFUSED: Record<RecordWhy, string> = {
 };
 
 function gameLine(game: GameHead): string {
-  return `Game ${game.gameId} (${quoted(game.league)}): away ${quoted(game.away)} at home ${quoted(game.home)}, starts ${secondsText(game.start)}, bets close ${secondsText(game.closesAt)}.`;
+  return `Game ${game.gameId} (${quoted(game.league)}): away ${quoted(game.away)} at home ${quoted(game.home)}, starts ${secondsText(game.start)}. ${fillsEndText(game.closesAt)}`;
 }
 
 function passedOverLine(passed: PassedOverQuote): string {
